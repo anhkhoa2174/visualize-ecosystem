@@ -1,0 +1,16 @@
+**/*.ts
+**/*.map
+.vscode-test/**
+.superpowers/**
+node_modules/**
+src/**
+webview/**
+test/**
+spikes/**
+docs/**
+tsconfig.json
+vitest.config.mts
+esbuild.mjs
+package-lock.json
+.gitignore
+recorder/__pycache__/**

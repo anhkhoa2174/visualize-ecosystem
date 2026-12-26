@@ -11,6 +11,7 @@
   "main": "./dist/extension.js",
   "scripts": {
     "build": "node esbuild.mjs",
+    "vscode:prepublish": "node esbuild.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:vscode": "node esbuild.mjs && node test/vscode/run.cjs"
