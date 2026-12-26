@@ -1,6 +1,6 @@
 /** Every user-visible string lives here. */
 import type { Finding } from '../detectors/types';
-import type { EndReason } from '../trace/types';
+import type { EndReason, LockState, ThreadState } from '../trace/types';
 
 function offset(encoded: string | number | undefined, variable: string | number | undefined): string {
   const [side, bytes, size] = String(encoded ?? '').split(':');
@@ -9,6 +9,31 @@ function offset(encoded: string | number | undefined, variable: string | number 
     return bytes === '0' ? `ngay ${where} vùng nhớ ${size} byte` : `${where} vùng nhớ ${size} byte, cách ${bytes} byte`;
   }
   return variable ? `ngoài phạm vi của \`${variable}\`` : 'ngoài phạm vi được cấp';
+}
+
+/** "1:m2>2:m1": each thread and the mutex (or `join`) it waits on, in cycle order. */
+function cycleText(encoded: string): string {
+  const items = encoded.split(/>(?=\d+:)/).map(item => {
+    const at = item.indexOf(':');
+    return { id: item.slice(0, at), lock: item.slice(at + 1) };
+  });
+  return items.map((t, i) => {
+    const next = items[(i + 1) % items.length];
+    const held = items[(i + items.length - 1) % items.length].lock;
+    if (t.lock === 'join') return `Thread ${t.id} chờ thread ${next.id} kết thúc.`;
+    return held === 'join' ? `Thread ${t.id} chờ ${t.lock} do thread ${next.id} giữ.`
+      : `Thread ${t.id} giữ ${held}, chờ ${t.lock} do thread ${next.id} giữ.`;
+  }).join(' ');
+}
+
+function waitText(threads: ThreadState[], locks: LockState[]): string {
+  const waits = threads.flatMap(t => {
+    if (t.state === 'mutex') return [`thread ${t.id} chờ ${locks.find(l => l.id === t.waitsOn)?.name ?? 'mutex'}`];
+    if (t.state === 'join') return [`thread ${t.id} chờ thread ${t.joins} kết thúc`];
+    if (t.state === 'cond') return [`thread ${t.id} chờ condition variable`];
+    return [];
+  }).join('; ');
+  return waits ? ` ${waits[0].toUpperCase()}${waits.slice(1)}.` : '';
 }
 
 export function explain(f: Finding): { what: string; cause: string; fix: string } {
@@ -56,6 +81,19 @@ export function explain(f: Finding): { what: string; cause: string; fix: string 
         cause: `Dòng ${line}: ${kind || 'lỗi không rõ loại'}.`,
         fix: 'Tra tên lỗi này trong tài liệu AddressSanitizer.' };
     }
+    case 'deadlock': return {
+      what: 'Các thread đang chờ nhau thành vòng, không thread nào đi tiếp được.',
+      cause: cycleText(String(p.cycle)),
+      fix: 'Khóa các mutex theo cùng một thứ tự ở mọi nơi, hoặc dùng `std::scoped_lock`.' };
+    case 'self-deadlock': return {
+      what: `Thread ${p.thread} chờ chính mutex nó đang giữ.`,
+      cause: `Dòng ${line} khóa \`${p.lock}\` lần nữa khi chưa mở.`,
+      fix: 'Gọi unlock trước khi khóa lại; kiểm tra mọi nhánh và vòng lặp đều mở khóa.' };
+    case 'exit-holding-lock': return {
+      what: `Thread ${p.thread} kết thúc khi còn giữ \`${p.lock}\`.`,
+      cause: p.waiter === undefined ? `Chưa thread nào chờ \`${p.lock}\`, nhưng thread nào khóa nó sau này sẽ chờ mãi.`
+        : `Thread ${p.waiter} chờ \`${p.lock}\` mãi.`,
+      fix: 'Mở khóa trên mọi đường thoát; trong C++ dùng `std::lock_guard`.' };
     case 'return-local': return {
       what: 'Hàm trả về địa chỉ của biến cục bộ.',
       cause: p.returnLine
@@ -65,7 +103,8 @@ export function explain(f: Finding): { what: string; cause: string; fix: string 
   }
 }
 
-export const endText = (reason: EndReason, detail: { exitCode?: number; signal?: string; line?: number }): string => {
+export const endText = (reason: EndReason,
+  detail: { exitCode?: number; signal?: string; line?: number; threads?: ThreadState[]; locks?: LockState[] }): string => {
   const at = detail.line ? ` ở dòng ${detail.line}` : '';
   switch (reason) {
     case 'exit': return `Chương trình kết thúc (mã ${detail.exitCode ?? '?'}).`;
@@ -75,7 +114,7 @@ export const endText = (reason: EndReason, detail: { exitCode?: number; signal?:
     case 'timeout': return 'Quá thời hạn. Chỉ xem được các bước đã ghi.';
     case 'stopped': return 'Đã dừng. Chỉ xem được các bước đã ghi.';
     case 'deadlock': return `Deadlock${at}: các thread đang chờ nhau thành vòng.`;
-    case 'stuck': return `Chương trình bị kẹt${at}: không thread nào đi tiếp được.`;
+    case 'stuck': return `Chương trình bị kẹt${at}: không thread nào đi tiếp được.${waitText(detail.threads ?? [], detail.locks ?? [])}`;
   }
 };
 

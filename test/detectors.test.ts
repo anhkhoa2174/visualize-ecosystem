@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyze, stepForOccurrence, type AnalysisInput } from '../src/detectors';
-import { explain } from '../src/i18n/vi';
-import type { HeapBlock, Step, Trace, Variable } from '../src/trace/types';
+import { endText, explain } from '../src/i18n/vi';
+import type { HeapBlock, Step, ThreadState, Trace, Variable } from '../src/trace/types';
 
 const ptr = (name: string, status: any, blockId?: number): Variable =>
   ({ name, type: 'int *', addr: '0x1', state: 'ok', value: { kind: 'pointer', addr: '0x2', status, blockId, offset: 0 } });
@@ -107,5 +107,73 @@ describe('stepForOccurrence and explain', () => {
       const text = Object.values(explain({ ...base, id, params: {} })).join(' ');
       expect(text).not.toMatch(/\{|undefined|null(?!\))/);
     }
+  });
+});
+
+const locks = [{ id: 'L1', name: 'm1', owner: 1 as number | null }, { id: 'L2', name: 'm2', owner: 2 as number | null }];
+const thread = (id: number, state: ThreadState['state'], extra: Partial<ThreadState> = {}, line = 1): ThreadState =>
+  ({ id, state, holds: [], frames: state === 'done' ? [] : [{ id: 'f' + id, func: 'w', line, vars: [] }], ...extra });
+const threaded = (threads: ThreadState[], held = locks, current = 1, line = 1): Step => ({ ...step(line), thread: current, threads, locks: held });
+const stuckAt = (reason: 'deadlock' | 'stuck', steps: Step[]) => input('a\nb\nc', steps, { reason, line: 1 });
+
+describe('deadlock', () => {
+  const abba = [thread(0, 'join', { joins: 1 }), thread(1, 'mutex', { waitsOn: 'L2', holds: ['L1'] }, 2),
+    thread(2, 'mutex', { waitsOn: 'L1', holds: ['L2'] }, 3)];
+  it('names the cycle without the threads merely waiting outside it', () => {
+    const [f] = analyze(stuckAt('deadlock', [threaded(abba, locks, 2, 3)]));
+    expect(f).toMatchObject({ id: 'deadlock', severity: 'error', step: 0, params: { cycle: '1:m2>2:m1' } });
+    expect(explain(f).cause).toBe('Thread 1 giữ m1, chờ m2 do thread 2 giữ. Thread 2 giữ m2, chờ m1 do thread 1 giữ.');
+  });
+  it('follows a join edge', () => {
+    const threads = [thread(0, 'join', { joins: 1, holds: ['L1'] }), thread(1, 'mutex', { waitsOn: 'L1' })];
+    const [f] = analyze(stuckAt('deadlock', [threaded(threads, [{ id: 'L1', name: 'm1', owner: 0 }])]));
+    expect(f.params.cycle).toBe('0:join>1:m1');
+    expect(explain(f).cause).toBe('Thread 0 chờ thread 1 kết thúc. Thread 1 chờ m1 do thread 0 giữ.');
+  });
+  it('says nothing while the program can still go on', () => {
+    expect(ids(input('a', [threaded(abba)]))).toEqual([]);
+  });
+});
+
+describe('self-deadlock', () => {
+  const waiting = [thread(0, 'mutex', { waitsOn: 'L1', holds: ['L1'] }, 3)];
+  const owned = [{ id: 'L1', name: 'cell_lock', owner: 0 }];
+  it('is a thread waiting for its own mutex', () => {
+    const [f, ...rest] = analyze(stuckAt('deadlock', [threaded(waiting, owned, 0, 3)]));
+    expect(rest).toEqual([]);
+    expect(f).toMatchObject({ id: 'self-deadlock', line: 3, params: { thread: 0, lock: 'cell_lock' } });
+    expect(explain(f).cause).toBe('Dòng 3 khóa `cell_lock` lần nữa khi chưa mở.');
+  });
+  it('says nothing for a recursive mutex that was taken twice', () => {
+    expect(ids(input('a', [threaded([thread(0, 'running', { holds: ['L1'] })], owned, 0)]))).toEqual([]);
+  });
+});
+
+describe('exit-holding-lock', () => {
+  const owned = [{ id: 'L1', name: 'm', owner: 1 }];
+  it('is an error when someone waits for the lock', () => {
+    const before = { ...threaded([thread(1, 'running', { holds: ['L1'] })], owned), line: 2 };
+    const after = threaded([thread(0, 'mutex', { waitsOn: 'L1' }, 3), thread(1, 'done', { holds: ['L1'] })], owned, 0, 3);
+    const [f] = analyze(stuckAt('stuck', [before, after]));
+    expect(f).toMatchObject({ id: 'exit-holding-lock', severity: 'error', line: 2, params: { thread: 1, lock: 'm', waiter: 0 } });
+    expect(explain(f).cause).toBe('Thread 0 chờ `m` mãi.');
+  });
+  it('is a note when nobody waits', () => {
+    const i = input('a', [threaded([thread(0, 'running'), thread(1, 'done', { holds: ['L1'] })], owned, 0)]);
+    expect(ids(i)).toEqual(['note:exit-holding-lock']);
+  });
+  it('says nothing for a thread that released everything', () => {
+    expect(ids(input('a', [threaded([thread(0, 'running'), thread(1, 'done')], [], 0)]))).toEqual([]);
+  });
+});
+
+describe('end of a blocked program', () => {
+  it('says nothing about a condition variable that is never signalled, but lists the wait', () => {
+    const threads = [thread(0, 'join', { joins: 1 }), thread(1, 'cond')];
+    expect(ids(stuckAt('stuck', [threaded(threads, [], 1)]))).toEqual([]);
+    expect(endText('stuck', { line: 1, threads, locks: [] })).toContain('Thread 0 chờ thread 1 kết thúc; thread 1 chờ condition variable.');
+  });
+  it('describes a deadlock', () => {
+    expect(endText('deadlock', { line: 5 })).toBe('Deadlock ở dòng 5: các thread đang chờ nhau thành vòng.');
   });
 });

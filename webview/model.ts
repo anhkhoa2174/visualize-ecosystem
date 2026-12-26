@@ -100,7 +100,7 @@ export function buildViewModel(trace: Trace, findings: Finding[], step: number, 
     lineText: (source[(current?.line ?? 0) - 1] ?? '').trim(),
     story: narrate(trace, index),
     ranText: (source[(trace.steps[index - 1]?.line ?? 0) - 1] ?? '').trim(),
-    ending: last ? endText(trace.end.reason, trace.end) : null,
+    ending: last ? endText(trace.end.reason, { ...trace.end, threads: trace.steps.at(-1)?.threads, locks: trace.steps.at(-1)?.locks }) : null,
     // a note describes a moment; showing it earlier would talk about something not yet on screen
     findings: findings.map((f, i) => ({ f, i }))
       .filter(({ f }) => f.severity === 'error' || f.step === null || f.step <= index)
