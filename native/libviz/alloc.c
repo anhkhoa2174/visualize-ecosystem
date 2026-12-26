@@ -90,11 +90,8 @@ static void insert(uintptr_t addr, uint64_t id, uint64_t size) {
 }
 
 static void emit(uint32_t kind, const struct block *b, void *caller) {
-    static __thread uint32_t tid;
-    static uint32_t threads;
-    if (!tid) tid = ++threads;
     viz_events[viz_event_count % VIZ_EVENT_CAP] =
-        (struct viz_event){kind, tid - 1, b->id, b->addr, b->size, (uintptr_t)caller};
+        (struct viz_event){kind, viz_thread_id(), b->id, b->addr, b->size, (uintptr_t)caller};
     viz_event_count++;
 }
 
@@ -102,12 +99,12 @@ static void emit(uint32_t kind, const struct block *b, void *caller) {
 static void *track(void *p, size_t size, int fill, void *caller) {
     if (!p) return p;
     if (fill >= 0) memset(p, fill, size);
-    pthread_mutex_lock(&lock);
+    viz_real_lock(&lock);
     struct block *old = lookup((uintptr_t)p);
     if (old) old->addr = TOMBSTONE; /* libc handed the address out again */
     insert((uintptr_t)p, next_id++, size);
     emit(VIZ_ALLOC, lookup((uintptr_t)p), caller);
-    pthread_mutex_unlock(&lock);
+    viz_real_unlock(&lock);
     return p;
 }
 
@@ -133,15 +130,15 @@ static void quarantine(uintptr_t addr, size_t size) {
 
 static void release(void *p, void *caller) {
     if (!p) return;
-    pthread_mutex_lock(&lock);
+    viz_real_lock(&lock);
     struct block *b = lookup((uintptr_t)p);
     if (!b) {
-        pthread_mutex_unlock(&lock);
+        viz_real_unlock(&lock);
         __libc_free(p);
         return;
     }
     if (b->freed) {
-        pthread_mutex_unlock(&lock);
+        viz_real_unlock(&lock);
         viz_double_free(p);
         abort();
     }
@@ -149,7 +146,7 @@ static void release(void *p, void *caller) {
     emit(VIZ_FREE, b, caller);
     memset(p, VIZ_FILL_FREED, b->size);
     quarantine((uintptr_t)p, b->size);
-    pthread_mutex_unlock(&lock);
+    viz_real_unlock(&lock);
 }
 
 #define CALLER __builtin_return_address(0)
@@ -171,11 +168,11 @@ void *realloc(void *old, size_t n) {
         return from_program(caller) ? track(p, n, VIZ_FILL_NEW, caller) : p;
     }
     if (!n) { release(old, caller); return 0; }
-    pthread_mutex_lock(&lock);
+    viz_real_lock(&lock);
     struct block *b = lookup((uintptr_t)old);
     size_t old_size = b ? b->size : 0;
     int freed = b && b->freed;
-    pthread_mutex_unlock(&lock);
+    viz_real_unlock(&lock);
     if (freed) { viz_double_free(old); abort(); }
     if (!b) {
         void *p = __libc_realloc(old, n);
