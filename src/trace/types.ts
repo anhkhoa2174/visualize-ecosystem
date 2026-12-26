@@ -17,4 +17,4 @@ export type Value =
   | { kind: 'raw'; text: string };
 export interface HeapBlock { id: number; addr: string; size: number; state: 'live' | 'freed'; allocLine: number; freeLine?: number; type?: string; value: Value | null }
 export type EndReason = 'exit' | 'signal' | 'double-free' | 'step-limit' | 'timeout' | 'stopped';
-export interface End { kind: 'end'; reason: EndReason; exitCode?: number; signal?: string; line?: number }
+export interface End { kind: 'end'; reason: EndReason; exitCode?: number; signal?: string; line?: number; stdout?: string }
