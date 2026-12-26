@@ -16,8 +16,7 @@ PATTERN = 0xFE
 class Context:
     def __init__(self, heap):
         self.heap = heap
-        self.stack = (0, 0)
-        self.sp = 0
+        self.stacks = []  # (low, high, sp) per thread
         self.live = []  # (start, end, owner) of every variable in a live frame, and globals
         self.alive = set()  # owners that are still on the stack
         self.assigned = set()  # names the last executed line assigned to
@@ -65,8 +64,8 @@ def classify(ctx, addr, holder):
     if found:
         return ("freed" if found[0].free_line is not None else "valid"), found, None
     variable = variable_at(ctx, addr)
-    low, high = ctx.stack
-    if not low <= addr < high:
+    sp = next((sp for low, high, sp in ctx.stacks if low <= addr < high), None)
+    if sp is None:
         if variable:
             return "valid", None, variable[0]
         return "unknown", None, None
@@ -82,7 +81,7 @@ def classify(ctx, addr, holder):
         return "dead-frame", None, None
     if variable:
         owner, result = variable[2], ("valid", None, variable[0])
-    elif addr < ctx.sp:  # -mno-red-zone: nothing live sits below sp
+    elif addr < sp:  # -mno-red-zone: nothing live sits below sp
         owner, result = None, ("dead-frame", None, None)
     else:
         return "valid", None, None

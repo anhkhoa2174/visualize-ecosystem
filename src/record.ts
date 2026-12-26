@@ -8,6 +8,7 @@ import type { Trace } from './trace/types';
 export interface RecordOptions {
   source: string; binary: string; libviz: string; recorderDir: string; workDir: string;
   args: string[]; stdin: string; maxSteps: number; timeoutMs: number; signal?: AbortSignal;
+  schedule?: number[];
 }
 
 export async function record(o: RecordOptions): Promise<Trace> {
@@ -28,7 +29,8 @@ export async function record(o: RecordOptions): Promise<Trace> {
     copyFileSync(o.libviz, libviz);
   }
   writeFileSync(configFile, JSON.stringify({ source, language: languageOf(source), libviz, args: o.args,
-    stdinFile, stdoutFile, traceFile, maxSteps: o.maxSteps }));
+    stdinFile, stdoutFile, traceFile, maxSteps: o.maxSteps,
+    schedule: o.schedule ?? [], nativeDir: resolve(o.recorderDir, '..', 'native', 'libviz') }));
 
   const r = await run('gdb', ['-nx', '-q', '-batch', '-x', join(o.recorderDir, 'record.py'), o.binary], {
     cwd: dirname(source), timeoutMs: o.timeoutMs, signal: o.signal,

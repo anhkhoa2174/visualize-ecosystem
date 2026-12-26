@@ -56,7 +56,7 @@ describe('libviz scheduler', () => {
     expect((await go('owner_exit')).outcome).toBe('stuck');
   });
   it('lets producer and consumer finish with a condition variable', async () => {
-    for (const env of [{}, { VIZ_SEED: '3' }, { VIZ_SEED: '0' }]) expect(await go('prodcons', env)).toMatchObject({ outcome: 'done', exit: 0 });
+    for (const env of [{}, { VIZ_SEED: '3' }, { VIZ_SEED: '0' }] as Record<string, string>[]) expect(await go('prodcons', env)).toMatchObject({ outcome: 'done', exit: 0 });
   });
   it('ends normally with join, detach, pthread_exit and an early return from main', async () => {
     expect(await go('lifecycle')).toMatchObject({ outcome: 'done', exit: 0 });

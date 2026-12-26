@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import heap as heap_module  # noqa: E402
+import threads  # noqa: E402
 import values  # noqa: E402
 
 CFG = json.load(open(os.environ["VIZ_CONFIG"], encoding="utf-8"))
@@ -35,6 +36,7 @@ class State:
     line = 0  # line of the previous step: what caused the new heap events
     executed = ""  # text of that line
     source = []
+    symtab = None
     declared = set()  # (frame id, name) of locals whose declaration has been passed
 
 
@@ -159,18 +161,7 @@ def stack(frames):
         key, line = frame_id(frame), frame.find_sal().line
         out.append({"id": key, "func": frame.name(), "line": line, "vars": [
             describe(s, frame, not_yet_declared(s, key, line)) for s in variables(frame)]})
-    live = {f["id"] for f in out}
-    State.declared = {entry for entry in State.declared if entry[0] in live}
     return out
-
-
-def stack_bounds():
-    with open("/proc/%d/maps" % gdb.selected_inferior().pid) as maps:
-        for line in maps:
-            if line.rstrip().endswith("[stack]"):
-                low, high = line.split()[0].split("-")
-                return int(low, 16), int(high, 16)
-    return 0, 0
 
 
 def source_line(number):
@@ -222,28 +213,84 @@ def extents(symbols, frame=None, owner="globals"):
     return out
 
 
-def snapshot(index, frame):
+LOCKS = threads.Locks()
+
+
+def lock_id(address):
+    return "L%x" % address
+
+
+def each_thread(current):
+    """Selects every thread in turn and yields its source frames. GDB frame objects die when
+    another thread is selected, so they are read afresh here and must not be kept."""
+    selected = gdb.selected_thread()
+    try:
+        for viz_id in range(threads.thread_count()):
+            found = selected if viz_id == current else threads.gdb_thread(viz_id)
+            if found is None:
+                continue
+            found.switch()
+            yield viz_id, user_frames(gdb.newest_frame())
+    finally:
+        selected.switch()
+
+
+def snapshot(index, blocked=False):
+    frame = user_frame(gdb.newest_frame())
     sal = frame.find_sal()
-    HEAP.update(State.line or sal.line)
-    State.line = sal.line
-    CTX.stack = stack_bounds()
-    CTX.sp = int(gdb.newest_frame().read_register("sp"))
+    line, func, line_start = sal.line, frame.name(), not blocked and sal.pc == frame.pc()
+    HEAP.update(State.line or line)
+    State.line = line
     CTX.learned = []
     CTX.budget = values.STACK_BUDGET
     CTX.assigned = set(ASSIGNED.findall(State.executed))
-    State.executed = source_line(sal.line)
+    State.executed = source_line(line)
+    current = threads.current_id()
+
+    # what exists in every thread, before any value is read
+    pointers, extents_found, alive = [], [], {"globals"}
+    for _, live in each_thread(current):
+        pointers.append(int(gdb.newest_frame().read_register("sp")))
+        for f in live:
+            extents_found += extents(variables(f), f, frame_id(f))
+            alive.add(frame_id(f))
+    CTX.stacks = threads.stack_ranges(pointers)
+    CTX.live = extents(global_variables(user_frame(gdb.newest_frame()))) + extents_found
+    CTX.alive = alive
+    State.declared = {entry for entry in State.declared if entry[0] in alive}
+
+    described = {}
+    for viz_id, live in each_thread(current):
+        described[viz_id] = stack(live)
+    frames = list(described[current])
+    frame = user_frame(gdb.newest_frame())
     globals_ = global_variables(frame)
-    live = user_frames(frame)
-    CTX.live = extents(globals_)
-    for f in live:
-        CTX.live += extents(variables(f), f, frame_id(f))
-    CTX.alive = {frame_id(f) for f in live} | {"globals"}
-    frames = stack(live)
     if globals_:
         frames.append({"id": "globals", "func": "(global)", "line": 0, "vars": [describe(s, frame) for s in globals_]})
-    return {"kind": "step", "index": index, "thread": gdb.selected_thread().num - 1, "line": sal.line,
-            "func": frame.name(), "lineStart": sal.pc == frame.pc(), "frames": frames, "heap": heap_blocks(),
-            "stdout": new_output()}
+    step = {"kind": "step", "index": index, "thread": current, "line": line, "func": func,
+            "lineStart": line_start, "frames": frames, "heap": heap_blocks(), "stdout": new_output()}
+    if threads.thread_count() > 1 or blocked:
+        add_threads(step, current, described, blocked)
+    return step
+
+
+def add_threads(step, current, described, blocked):
+    locks = LOCKS.read()
+    step["locks"] = [{"id": lock_id(l["address"]), "name": LOCKS.name(l["address"]),
+                      "owner": None if l["owner"] < 0 else l["owner"]} for l in locks]
+    step["threads"] = []
+    for viz_id, (state, target, waits_on) in enumerate(threads.states(threads.thread_count())):
+        entry = {"id": viz_id, "state": threads.STATES[state], "frames": described.get(viz_id, []),
+                 "holds": [lock_id(l["address"]) for l in locks if l["owner"] == viz_id]}
+        if entry["state"] == "ready" and viz_id == current:
+            entry["state"] = "running"
+        if entry["state"] == "mutex":
+            entry["waitsOn"] = lock_id(waits_on)
+        if entry["state"] == "join":
+            entry["joins"] = target
+        if entry["state"] == "done":
+            entry["frames"] = []
+        step["threads"].append(entry)
 
 
 def setup():
@@ -251,7 +298,8 @@ def setup():
                     "set breakpoint pending on", "handle all nostop noprint pass",
                     "handle SIGINT nostop noprint pass",
                     "handle " + " ".join(FAULTS) + " stop print nopass",
-                    "set exec-wrapper env LD_PRELOAD=" + shlex.quote(CFG["libviz"])):
+                    "set exec-wrapper env LD_PRELOAD=" + shlex.quote(CFG["libviz"])
+                    + (" VIZ_SCHEDULE=" + ",".join(map(str, CFG["schedule"])) if CFG["schedule"] else "")):
         ex(command)
     for depth in range(1, 6):
         ex("skip -gfi /usr/include" + "/*" * depth)
@@ -259,6 +307,8 @@ def setup():
     gdb.events.exited.connect(on_exit)
     ex("break main")
     ex("break viz_double_free")
+    ex("break viz_switched")
+    ex("break viz_blocked")
 
 
 def advance():
@@ -271,7 +321,12 @@ def advance():
         if State.signal is not None:
             return False
         frame = gdb.selected_frame()
-        if frame.name() == "viz_double_free":
+        if frame.name() == "viz_switched":
+            threads.follow(SOURCE, State.symtab, user_frame)
+            if not gdb.selected_inferior().pid or State.signal is not None:
+                return False
+            frame = gdb.selected_frame()
+        if frame.name() in ("viz_double_free", "viz_blocked"):
             return False
         if in_source(frame):
             return True
@@ -298,6 +353,8 @@ def ending(limit_hit):
             end.update(reason="signal", signal=State.signal)
         elif frame.name() == "viz_double_free":
             end["reason"] = "double-free"
+        elif frame.name() == "viz_blocked":
+            end["reason"] = "deadlock" if threads.number("viz_outcome") == 1 else "stuck"
         elif limit_hit:
             end["reason"] = "step-limit"
     elif State.signal is not None:
@@ -329,6 +386,10 @@ def main():
         words = [shlex.quote(a) for a in CFG["args"]]
         ex("run %s < %s > %s 2>&1" % (" ".join(words), shlex.quote(CFG["stdinFile"]), shlex.quote(CFG["stdoutFile"])))
         running = bool(gdb.selected_inferior().pid) and State.signal is None and in_source(gdb.selected_frame())
+        if running:
+            State.symtab = gdb.selected_frame().find_sal().symtab
+            # 'step' must not wander into libviz
+            ex("skip -gfi " + os.path.join(CFG["nativeDir"], "*"))
         if running and CFG["language"] == "cpp":
             ex("catch catch")  # 'step' would otherwise run past a throw
         index, limit_hit, size = 0, False, 0
@@ -336,9 +397,12 @@ def main():
             if index >= CFG["maxSteps"] or size >= MAX_TRACE_BYTES:
                 limit_hit = True
                 break
-            size += write(snapshot(index, gdb.selected_frame()))
+            size += write(snapshot(index))
             index += 1
             running = advance()
+        if gdb.selected_inferior().pid and gdb.selected_frame().name() == "viz_blocked":
+            if user_frame(gdb.selected_frame()) is not None:
+                write(snapshot(index, blocked=True))  # who waits for whom, at the moment it stuck
         write(ending(limit_hit))
     if gdb.selected_inferior().pid:
         ex("kill")

@@ -27,6 +27,8 @@ struct viz_thread viz_threads[VIZ_MAX_THREADS] = {{.state = VIZ_T_READY}};
 struct viz_lock viz_locks[VIZ_MAX_LOCKS];
 uint32_t viz_thread_count = 1, viz_lock_count, viz_current;
 void *viz_entry;
+uint32_t viz_tids[VIZ_MAX_THREADS];
+uint32_t viz_outcome;
 
 static struct info {
     pthread_t handle;
@@ -37,7 +39,7 @@ static struct info {
 } info[VIZ_MAX_THREADS];
 
 static atomic_int turn;      /* id allowed to run; -1 once control is given up */
-static int active, unsupported;
+static int active, unsupported, unsupported_overflow;
 static __thread uint32_t me;
 static uint32_t choices[MAX_CHOICES];
 static uint32_t n_choices;
@@ -51,6 +53,7 @@ uint32_t viz_thread_id(void) { return me; }
 void viz_real_lock(void *m) { REAL(pthread_mutex_lock); real(m); }
 void viz_real_unlock(void *m) { REAL(pthread_mutex_unlock); real(m); }
 
+static int tracked(void) { return !unsupported_overflow && viz_threads[me].state != VIZ_T_DONE; }
 static int controlled(void) { return active && viz_threads[me].state != VIZ_T_DONE; }
 
 /* ---- result file: written with syscalls only, it may run from any state ---- */
@@ -80,6 +83,7 @@ done:
 }
 
 static void give_up(uint32_t outcome) {
+    viz_outcome = outcome;
     write_result(outcome == VIZ_OUT_DEADLOCK ? "deadlock" : "stuck");
     viz_blocked(outcome);
     _exit(0);
@@ -87,7 +91,7 @@ static void give_up(uint32_t outcome) {
 
 /* too many threads or locks: stop controlling and let everything run */
 static void release_all(void) {
-    unsupported = 1;
+    unsupported = unsupported_overflow = 1;
     active = 0;
     atomic_store(&turn, -1);
     syscall(SYS_futex, &turn, FUTEX_WAKE_PRIVATE, 1 << 30, 0, 0, 0);
@@ -220,6 +224,7 @@ static void finished(void) {
 
 static void *trampoline(void *p) {
     me = (uint32_t)(uintptr_t)p;
+    viz_tids[me] = syscall(SYS_gettid);
     int cur;
     while ((cur = atomic_load(&turn)) != (int)me && cur >= 0)
         syscall(SYS_futex, &turn, FUTEX_WAIT_PRIVATE, cur, 0, 0, 0);
@@ -247,7 +252,12 @@ static void *watchdog(void *unused) {
     return unused;
 }
 
-static void forked(void) { active = 0; atomic_store(&turn, -1); unsetenv("VIZ_RESULT"); }
+static void forked(void) { active = 0; unsupported_overflow = 1; atomic_store(&turn, -1); unsetenv("VIZ_RESULT"); }
+
+__attribute__((constructor)) static void start(void) {
+    viz_tids[0] = syscall(SYS_gettid);
+    pthread_atfork(0, 0, forked);
+}
 
 __attribute__((destructor)) static void at_exit_result(void) { write_result("done"); }
 
@@ -255,7 +265,7 @@ int pthread_create(pthread_t *handle, const pthread_attr_t *attr, void *(*fn)(vo
     REAL(pthread_create);
     if (!active && !unsupported && viz_thread_count == 1) {
         active = 1;
-        pthread_atfork(0, 0, forked);
+        viz_tids[0] = syscall(SYS_gettid);
         if (getenv("VIZ_WATCHDOG")) { pthread_t w; real(&w, 0, watchdog, 0); pthread_detach(w); }
     }
     if (active && viz_thread_count == VIZ_MAX_THREADS) release_all();
@@ -304,7 +314,7 @@ static void acquire(struct viz_lock *l, void *m) {
 
 int pthread_mutex_lock(pthread_mutex_t *m) {
     REAL(pthread_mutex_lock);
-    if (!controlled()) return real(m);
+    if (!tracked() || (m->__data.__kind & 128)) return real(m);  /* shared between processes */
     struct viz_lock *l = lock_of(m);
     if (!l) { release_all(); return real(m); }
     if (l->owner == (int)me) {
@@ -319,11 +329,19 @@ int pthread_mutex_lock(pthread_mutex_t *m) {
 int pthread_mutex_trylock(pthread_mutex_t *m) {
     REAL(pthread_mutex_trylock);
     int r = real(m);
-    if (!r && controlled()) {
+    if (!r && tracked()) {
         struct viz_lock *l = lock_of(m);
         if (l) { if (l->owner == (int)me) l->depth++; else l->owner = me; }
     }
     return r;
+}
+
+/* a mutex built at a reused address starts out free */
+int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *attr) {
+    REAL(pthread_mutex_init);
+    for (uint32_t i = 0; i < viz_lock_count; i++)
+        if (viz_locks[i].addr == (uintptr_t)m) viz_locks[i] = (struct viz_lock){(uintptr_t)m, -1, 0};
+    return real(m, attr);
 }
 
 /* a timed lock may give up, so it never counts as waiting */
@@ -344,11 +362,11 @@ int pthread_mutex_timedlock(pthread_mutex_t *m, const struct timespec *until) {
 
 int pthread_mutex_unlock(pthread_mutex_t *m) {
     REAL(pthread_mutex_unlock);
-    if (!controlled()) return real(m);
+    if (!tracked()) return real(m);
     struct viz_lock *l = lock_of(m);
     if (l && l->owner == (int)me) { if (l->depth) l->depth--; else l->owner = -1; }
     int r = real(m);
-    reschedule(0);
+    if (controlled()) reschedule(0);
     return r;
 }
 

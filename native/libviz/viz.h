@@ -24,6 +24,8 @@ extern struct viz_thread viz_threads[VIZ_MAX_THREADS];
 extern uint32_t viz_thread_count, viz_lock_count, viz_current;
 extern struct viz_lock viz_locks[VIZ_MAX_LOCKS];
 extern void *viz_entry;
+extern uint32_t viz_tids[VIZ_MAX_THREADS];  /* kernel thread ids, to find the threads in GDB */
+extern uint32_t viz_outcome;                /* set before viz_blocked */
 void viz_switched(uint32_t thread);   /* called by the thread that just got the turn */
 void viz_blocked(uint32_t outcome);
 
