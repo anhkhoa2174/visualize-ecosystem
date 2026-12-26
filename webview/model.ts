@@ -2,11 +2,11 @@ import type { Finding } from '../src/detectors/types';
 import { endText, explain, ui } from '../src/i18n/vi';
 import type { PointerStatus, Step, Trace, Value, Variable } from '../src/trace/types';
 
-export interface Cell { id: string; name: string; type: string; text: string; status?: PointerStatus | 'uninitialized' | 'unreadable'; changed: boolean; children?: Cell[]; total?: number }
+export interface Cell { id: string; name: string; type: string; text: string; ref?: string; status?: PointerStatus | 'uninitialized' | 'unreadable'; changed: boolean; children?: Cell[]; total?: number }
 export interface FrameView { id: string; title: string; cells: Cell[] }
-export interface BlockView { id: string; title: string; freed: boolean; changed: boolean; cell: Cell }
+export interface BlockView { id: string; title: string; size: string; freed: boolean; changed: boolean; cell: Cell }
 export interface FindingView { id: string; severity: 'error' | 'note'; current: boolean; step: number | null; line: number; what: string; cause: string; fix: string }
-export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null }
+export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null; lineText: string }
 
 interface Pointer { from: string; value: Extract<Value, { kind: 'pointer' }> }
 interface Collected { addresses: Map<string, string>; pointers: Pointer[] }
@@ -25,6 +25,7 @@ function valueCell(id: string, name: string, type: string, value: Value | null, 
       break;
     case 'pointer': {
       cell.status = value.status;
+      cell.ref = value.addr;
       const quoted = value.text === undefined ? '' : ` "${value.text}"`;
       cell.text = value.status === 'null' ? '∅'
         : value.status === 'freed' ? `● ${ui.freed}`
@@ -59,20 +60,21 @@ function build(step: Step) {
   const blocks: BlockView[] = step.heap.map(b => {
     const id = `b${b.id}`;
     const freed = b.state === 'freed';
-    const cell = valueCell(`${id}/v`, '', b.type ?? '', freed || !b.value ? { kind: 'scalar', text: freed ? '??' : `${b.size} ${ui.bytes}` } : b.value, 'ok', found);
-    return { id, freed, changed: false, cell, title: `${b.type ?? `${b.size} ${ui.bytes}`}${freed ? ` · ${ui.freed}` : ''}` };
+    const shown: Value = freed || !b.value ? { kind: 'scalar', text: freed ? '??' : ui.notTyped } : b.value;
+    const cell = valueCell(`${id}/v`, '', b.type ?? '', shown, 'ok', found);
+    return { id, freed, changed: false, cell, title: b.type ?? ui.untyped, size: `${b.size} ${ui.bytes}` };
   });
   const arrows = found.pointers.flatMap(p => {
-    const to = p.value.blockId !== undefined ? `b${p.value.blockId}` : found.addresses.get(p.value.addr);
+    const to = p.value.blockId !== undefined ? `b${p.value.blockId}` : found.addresses.get(p.value.base ?? p.value.addr);
     return to ? [{ from: p.from, to, status: p.value.status }] : [];
   });
   return { frames, blocks, arrows };
 }
 
 const flatten = (cells: Cell[]): Cell[] => cells.flatMap(c => [c, ...flatten(c.children ?? [])]);
-const signature = (c: Cell) => `${c.status}|${c.text}`;
+const signature = (c: Cell) => `${c.status}|${c.text}|${c.ref}`;
 
-export function buildViewModel(trace: Trace, findings: Finding[], step: number): ViewModel {
+export function buildViewModel(trace: Trace, findings: Finding[], step: number, source: string[] = []): ViewModel {
   const total = trace.steps.length;
   const index = Math.max(0, Math.min(step, total - 1));
   const current = trace.steps[index];
@@ -89,15 +91,19 @@ export function buildViewModel(trace: Trace, findings: Finding[], step: number):
   }
 
   let output = trace.steps.slice(0, index + 1).map(s => s.stdout).join('');
-  if (last) output += trace.end.stdout ?? '';
+  if (last) output += (trace.end.stdout ?? '') + (trace.end.truncated ? `\n… ${ui.truncated}` : '');
 
   return {
     step: index, total, line: current?.line ?? 0, ...now, output,
+    lineText: (source[(current?.line ?? 0) - 1] ?? '').trim(),
     ending: last ? endText(trace.end.reason, trace.end) : null,
-    findings: findings.map((f, i) => ({
-      id: `f${i}`, severity: f.severity, step: f.step, line: f.line, ...explain(f),
-      current: f.step === null ? f.line === current?.line : f.step === index,
-    })),
+    // a note describes a moment; showing it earlier would talk about something not yet on screen
+    findings: findings.map((f, i) => ({ f, i }))
+      .filter(({ f }) => f.severity === 'error' || f.step === null || f.step <= index)
+      .map(({ f, i }) => ({
+        id: `f${i}`, severity: f.severity, step: f.step, line: f.line, ...explain(f),
+        current: f.step === null ? f.line === current?.line : f.step === index,
+      })),
   };
 }
 

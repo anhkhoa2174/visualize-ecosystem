@@ -4,7 +4,7 @@ import { run } from './process';
 
 export type AsanKind = 'use-after-free' | 'heap-overflow' | 'stack-overflow-write' | 'global-overflow' | 'stack-use-after-return' | 'double-free' | 'other';
 /** offsetText is "after:<bytes>:<size>" or "before:<bytes>:<size>"; the wording lives in i18n. */
-export interface AsanReport { kind: AsanKind; access: 'read' | 'write' | null; line: number; occurrence: number | null; allocLine: number | null; freeLine: number | null; variable: string | null; offsetText: string | null }
+export interface AsanReport { name: string; kind: AsanKind; access: 'read' | 'write' | null; line: number; occurrence: number | null; allocLine: number | null; freeLine: number | null; variable: string | null; offsetText: string | null }
 export interface LeakReport { leaks: { bytes: number; count: number; allocLine: number }[] }
 export interface MemoryCheck { error: AsanReport | null; leaks: LeakReport | null; completed: boolean }
 
@@ -27,7 +27,7 @@ export function parseAsan(stderr: string, source: string): { error: AsanReport |
   let error: AsanReport | null = null;
   const start = /ERROR: AddressSanitizer: (.*)/.exec(stderr);
   if (start) {
-    error = { kind: KINDS.find(([re]) => re.test(start[1]))?.[1] ?? 'other', access: null, line: 0, occurrence: null,
+    error = { name: start[1].replace(/ (on|in|at) .*|[:(].*/, '').trim(), kind: KINDS.find(([re]) => re.test(start[1]))?.[1] ?? 'other', access: null, line: 0, occurrence: null,
       allocLine: null, freeLine: null, variable: null, offsetText: null };
     let section: 'access' | 'freed' | 'allocated' | 'other' = 'access';
     for (const text of stderr.slice(start.index).split('\n')) {

@@ -8,6 +8,8 @@ import gdb.printing
 MAX_ITEMS = 100
 MAX_DEPTH = 6
 MAX_TEXT = 200
+STACK_BUDGET = 600  # array items per step, so big grids cannot blow up the trace
+HEAP_BUDGET = 600
 PATTERN = 0xFE
 
 
@@ -16,9 +18,12 @@ class Context:
         self.heap = heap
         self.stack = (0, 0)
         self.sp = 0
-        self.globals = []  # (start, end) of the source file's global variables
-        self.innermost = []  # (start, end) of the innermost frame's variables (leaf locals sit below sp)
-        self.dead = {}  # address of a pointer -> target that belonged to a finished frame
+        self.live = []  # (start, end, owner) of every variable in a live frame, and globals
+        self.alive = set()  # owners that are still on the stack
+        self.assigned = set()  # names the last executed line assigned to
+        self.name = None  # variable being converted
+        self.targets = {}  # address of a pointer -> (target, owner of the target or None if dead)
+        self.budget = 0
         self.learned = []  # blocks that just got a type
 
 
@@ -48,31 +53,51 @@ def read_text(addr):
     return data.decode("utf-8", "backslashreplace")
 
 
+def variable_at(ctx, addr):
+    return next((v for v in ctx.live if v[0] <= addr < v[1]), None)
+
+
 def classify(ctx, addr, holder):
+    """Returns (status, heap block and offset, start of the variable pointed into)."""
     if addr == 0:
-        return "null", None
+        return "null", None, None
     found = ctx.heap.find(addr)
     if found:
-        return ("freed" if found[0].free_line is not None else "valid"), found
-    if holder is not None and ctx.dead.get(holder) == addr:
-        return "dead-frame", None
+        return ("freed" if found[0].free_line is not None else "valid"), found, None
+    variable = variable_at(ctx, addr)
     low, high = ctx.stack
-    if low <= addr < high:
-        if addr < ctx.sp and not any(start <= addr < end for start, end in ctx.innermost):
-            if holder is not None:
-                ctx.dead[holder] = addr
-            return "dead-frame", None
-        return "valid", None
-    if any(start <= addr < end for start, end in ctx.globals):
-        return "valid", None
-    return "unknown", None
+    if not low <= addr < high:
+        if variable:
+            return "valid", None, variable[0]
+        return "unknown", None, None
+
+    # A stack address can be reused by a later call, so remember who owned the target.
+    if ctx.name in ctx.assigned:
+        ctx.targets.pop(holder, None)
+    seen = ctx.targets.get(holder)
+    if seen and seen[0] == addr:
+        owner = seen[1]
+        if owner in ctx.alive and variable and variable[2] == owner:
+            return "valid", None, variable[0]
+        return "dead-frame", None, None
+    if variable:
+        owner, result = variable[2], ("valid", None, variable[0])
+    elif addr < ctx.sp:  # -mno-red-zone: nothing live sits below sp
+        owner, result = None, ("dead-frame", None, None)
+    else:
+        return "valid", None, None
+    if holder is not None:
+        ctx.targets[holder] = (addr, owner)
+    return result
 
 
 def pointer(value, target_type, ctx):
     addr = int(value)
     holder = int(value.address) if value.address is not None else None
-    status, found = classify(ctx, addr, holder)
+    status, found, start = classify(ctx, addr, holder)
     out = {"kind": "pointer", "addr": hex(addr), "status": status}
+    if start is not None and start != addr:
+        out["base"], out["offset"] = hex(start), addr - start
     target = target_type.strip_typedefs()
     if found:
         block, offset = found
@@ -121,6 +146,16 @@ def pretty(value, printer, ctx, depth):
     return {"kind": "array", "items": items, "total": total}
 
 
+def items(total, element, ctx, depth):
+    out = []
+    for i in range(min(total, MAX_ITEMS)):
+        if ctx.budget <= 0:
+            break
+        ctx.budget -= 1
+        out.append(convert(element(i), ctx, depth + 1))
+    return out
+
+
 def convert(value, ctx, depth=0):
     kind = value.type.strip_typedefs()
     code = kind.code
@@ -137,7 +172,7 @@ def convert(value, ctx, depth=0):
         low, high = kind.range()
         total = max(high - low + 1, 0)
         return {"kind": "array", "total": total,
-                "items": [convert(value[low + i], ctx, depth + 1) for i in range(min(total, MAX_ITEMS))]}
+                "items": items(total, lambda i: value[low + i], ctx, depth)}
     if code in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
         printer = gdb.default_visualizer(value)
         if printer is not None:
@@ -156,12 +191,27 @@ def convert(value, ctx, depth=0):
     return scalar(str(value))
 
 
+def has_flexible_member(element):
+    kind = element.strip_typedefs()
+    if kind.code != gdb.TYPE_CODE_STRUCT or not kind.fields():
+        return False
+    last = kind.fields()[-1].type.strip_typedefs()
+    return last.code == gdb.TYPE_CODE_ARRAY and last.sizeof == 0
+
+
 def block_value(block, ctx):
     """Contents of a live block whose element type is known."""
     element = block.type
-    count = block.size // element.strip_typedefs().sizeof
     address = gdb.Value(block.addr).cast(element.pointer())
-    if count == 1:
+    if element.strip_typedefs().code == gdb.TYPE_CODE_STRUCT:
+        try:
+            element = address.dynamic_type.target()  # a Circle held through Shape*
+            address = gdb.Value(block.addr).cast(element.pointer())
+        except gdb.error:
+            pass
+    size = element.strip_typedefs().sizeof
+    count = block.size // size
+    if count == 1 or block.size % size or has_flexible_member(element):
         return convert(address.dereference(), ctx, 1)
     return {"kind": "array", "total": count,
-            "items": [convert((address + i).dereference(), ctx, 1) for i in range(min(count, MAX_ITEMS))]}
+            "items": items(count, lambda i: (address + i).dereference(), ctx, 0)}

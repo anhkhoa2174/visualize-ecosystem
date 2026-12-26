@@ -1,5 +1,5 @@
 import { ui } from '../src/i18n/vi';
-import type { FromWebview, ToWebview } from '../src/messages';
+import type { FromWebview, MemoryState, ToWebview } from '../src/messages';
 import type { Finding } from '../src/detectors/types';
 import type { Trace } from '../src/trace/types';
 import { buildViewModel, nextStepAtLine, splitArgs } from './model';
@@ -15,18 +15,30 @@ const args = byId<HTMLInputElement>('args'), stdin = byId<HTMLTextAreaElement>('
 let trace: Trace | null = null;
 let findings: Finding[] = [];
 let step = 0;
+let source: string[] = [];
+
+const banner = byId('banner'), enable = byId('enable'), note = byId('note');
+function memoryState(state: MemoryState) {
+  banner.hidden = state === 'checked';
+  banner.className = state;
+  note.textContent = state === 'checking' ? ui.checking : state === 'off' ? ui.checkOff : state === 'incomplete' ? ui.checkIncomplete : '';
+  enable.hidden = state !== 'off';
+}
 
 function show(next: number) {
   if (!trace) return;
-  const vm = buildViewModel(trace, findings, next);
+  const vm = buildViewModel(trace, findings, next, source);
   step = vm.step;
   render(view, vm);
   slider.max = String(Math.max(vm.total - 1, 0));
   slider.value = String(step);
-  position.textContent = vm.total ? `${ui.step} ${step + 1}/${vm.total}` : ui.noSteps;
+  position.textContent = vm.total ? `${step + 1} / ${vm.total}` : ui.noSteps;
   if (vm.line) vscode.postMessage({ type: 'step', line: vm.line });
 }
 
+byId('first').addEventListener('click', () => show(0));
+byId('last').addEventListener('click', () => show((trace?.steps.length ?? 1) - 1));
+enable.addEventListener('click', () => vscode.postMessage({ type: 'enableCheck' }));
 byId('back').addEventListener('click', () => show(step - 1));
 byId('next').addEventListener('click', () => show(step + 1));
 slider.addEventListener('input', () => show(Number(slider.value)));
@@ -56,10 +68,24 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
     }
     case 'load':
       trace = m.trace;
+      source = m.source;
       findings = m.findings;
-      status.textContent = m.memoryChecked ? '' : ui.notChecked;
+      status.textContent = '';
+      memoryState(m.memory);
       document.body.classList.remove('stale');
       show(0);
+      break;
+    case 'findings':
+      findings = m.findings;
+      memoryState(m.memory);
+      show(step);
+      break;
+    case 'clear':
+      trace = null;
+      findings = [];
+      view.replaceChildren();
+      position.textContent = '';
+      banner.hidden = true;
       break;
   }
 });

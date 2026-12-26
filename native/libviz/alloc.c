@@ -1,5 +1,6 @@
 /* Tracks the program's heap. Loaded with LD_PRELOAD. */
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <link.h>
 #include <pthread.h>
@@ -198,31 +199,41 @@ static void *copy_string(const char *s, size_t len, void *caller) {
 char *strdup(const char *s) { return copy_string(s, strlen(s), CALLER); }
 char *strndup(const char *s, size_t n) { return copy_string(s, strnlen(s, n), CALLER); }
 
-static void *aligned(size_t align, size_t n, void *caller, int always) {
+static void *aligned(size_t align, size_t n, void *caller) {
     void *p = __libc_memalign(align, n);
-    return always || from_program(caller) ? track(p, n, VIZ_FILL_NEW, caller) : p;
+    return from_program(caller) ? track(p, n, VIZ_FILL_NEW, caller) : p;
 }
-void *aligned_alloc(size_t align, size_t n) { return aligned(align, n, CALLER, 0); }
+void *aligned_alloc(size_t align, size_t n) { return aligned(align, n, CALLER); }
 int posix_memalign(void **out, size_t align, size_t n) {
     if (align % sizeof(void *) || (align & (align - 1))) return EINVAL;
-    void *p = aligned(align, n, CALLER, 0);
+    void *p = aligned(align, n, CALLER);
     if (!p) return ENOMEM;
     *out = p;
     return 0;
 }
 
-/* operator new/delete (Itanium names). Always tracked: containers allocate from library code. */
-static void *cxx_new(size_t n, void *caller) {
-    void *p = __libc_malloc(n ? n : 1);
-    if (!p) abort();
-    return track(p, n, VIZ_FILL_NEW, caller);
+/* operator new/delete (Itanium names). Always tracked: containers allocate from library code.
+ * On failure the real libstdc++ operator runs, so bad_alloc and new_handler behave as usual. */
+static void *cxx_new(const char *name, size_t n, size_t align, void *caller) {
+    void *p = align ? __libc_memalign(align, n ? n : 1) : __libc_malloc(n ? n : 1);
+    if (p) return track(p, n, VIZ_FILL_NEW, caller);
+    if (align) {
+        void *(*real)(size_t, size_t) = dlsym(RTLD_NEXT, name);
+        return real(n, align);
+    }
+    void *(*real)(size_t) = dlsym(RTLD_NEXT, name);
+    return real(n);
 }
-void *_Znwm(size_t n) { return cxx_new(n, CALLER); }
-void *_Znam(size_t n) { return cxx_new(n, CALLER); }
-void *_ZnwmRKSt9nothrow_t(size_t n, const void *t) { (void)t; return cxx_new(n, CALLER); }
-void *_ZnamRKSt9nothrow_t(size_t n, const void *t) { (void)t; return cxx_new(n, CALLER); }
-void *_ZnwmSt11align_val_t(size_t n, size_t a) { return aligned(a, n, CALLER, 1); }
-void *_ZnamSt11align_val_t(size_t n, size_t a) { return aligned(a, n, CALLER, 1); }
+static void *cxx_new_nothrow(size_t n, void *caller) {
+    void *p = __libc_malloc(n ? n : 1);
+    return p ? track(p, n, VIZ_FILL_NEW, caller) : 0;
+}
+void *_Znwm(size_t n) { return cxx_new("_Znwm", n, 0, CALLER); }
+void *_Znam(size_t n) { return cxx_new("_Znam", n, 0, CALLER); }
+void *_ZnwmRKSt9nothrow_t(size_t n, const void *t) { (void)t; return cxx_new_nothrow(n, CALLER); }
+void *_ZnamRKSt9nothrow_t(size_t n, const void *t) { (void)t; return cxx_new_nothrow(n, CALLER); }
+void *_ZnwmSt11align_val_t(size_t n, size_t a) { return cxx_new("_ZnwmSt11align_val_t", n, a, CALLER); }
+void *_ZnamSt11align_val_t(size_t n, size_t a) { return cxx_new("_ZnamSt11align_val_t", n, a, CALLER); }
 void _ZdlPv(void *p) { release(p, CALLER); }
 void _ZdaPv(void *p) { release(p, CALLER); }
 void _ZdlPvm(void *p, size_t n) { (void)n; release(p, CALLER); }

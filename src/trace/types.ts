@@ -11,10 +11,10 @@ export interface Variable { name: string; type: string; addr: string | null; sta
 export type PointerStatus = 'null' | 'valid' | 'freed' | 'dead-frame' | 'unknown';
 export type Value =
   | { kind: 'scalar'; text: string }
-  | { kind: 'pointer'; addr: string; status: PointerStatus; blockId?: number; offset?: number; text?: string }
+  | { kind: 'pointer'; addr: string; status: PointerStatus; blockId?: number; base?: string; offset?: number; text?: string }
   | { kind: 'struct'; fields: Variable[] }
   | { kind: 'array'; items: Value[]; total: number }
   | { kind: 'raw'; text: string };
 export interface HeapBlock { id: number; addr: string; size: number; state: 'live' | 'freed'; allocLine: number; freeLine?: number; type?: string; value: Value | null }
 export type EndReason = 'exit' | 'signal' | 'double-free' | 'step-limit' | 'timeout' | 'stopped';
-export interface End { kind: 'end'; reason: EndReason; exitCode?: number; signal?: string; line?: number; stdout?: string }
+export interface End { kind: 'end'; reason: EndReason; exitCode?: number; signal?: string; line?: number; stdout?: string; truncated?: boolean }

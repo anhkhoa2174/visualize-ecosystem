@@ -1,7 +1,11 @@
-import { pointers, stepForOccurrence } from './common';
+import { pointers, stepForOccurrence, stripped } from './common';
 import type { AnalysisInput, Detector, Finding, FindingId } from './types';
 
+// GDB counts entries into a loop line, the trace counts every return to its condition: they disagree
+const LOOP = /\b(for|while)\b/;
 const THREADS = /\bpthread_create\b|\bstd::(j?thread|async)\b/;
+/** Plain crashes: the recorder sees those itself. */
+const CRASHES = /^(SEGV|FPE|ILL|BUS|ABRT|stack-overflow)/;
 const IDS: Partial<Record<string, FindingId>> = {
   'use-after-free': 'use-after-free', 'heap-overflow': 'out-of-bounds', 'stack-overflow-write': 'out-of-bounds',
   'global-overflow': 'out-of-bounds', 'stack-use-after-return': 'return-local',
@@ -10,7 +14,8 @@ const IDS: Partial<Record<string, FindingId>> = {
 /** Locates an ASan report in the trace. Anything not certain is left empty. */
 function locate({ trace, sourceLines }: AnalysisInput, line: number, occurrence: number | null, allocLine: number | null) {
   const threaded = sourceLines.some(l => THREADS.test(l));
-  const step = threaded ? null : stepForOccurrence(trace, line, occurrence);
+  const uncertain = threaded || LOOP.test(stripped(sourceLines[line - 1] ?? ''));
+  const step = uncertain ? null : stepForOccurrence(trace, line, occurrence);
   let blockIds: number[] = [], variables: string[] = [];
   if (step !== null && allocLine !== null) {
     const blocks = trace.steps[step].heap.filter(b => b.allocLine === allocLine);
@@ -27,14 +32,15 @@ export const asanMemory: Detector = {
   id: 'asan-memory',
   run(input) {
     const error = input.memory?.error;
-    const id = error && IDS[error.kind];
-    if (!error || !id) return [];
+    if (!error || !error.line || error.kind === 'double-free' || CRASHES.test(error.name)) return [];
+    const id: FindingId = IDS[error.kind] ?? 'memory-error';
     const at = locate(input, error.line, error.occurrence, error.allocLine);
     const params: Record<string, string | number> = { line: error.line };
     if (error.allocLine) params.allocLine = error.allocLine;
     if (error.freeLine) params.freeLine = error.freeLine;
     if (error.offsetText) params.offset = error.offsetText;
     if (error.variable) params.variable = error.variable;
+    if (id === 'memory-error') params.error = error.name;
     return [{ id, severity: 'error', line: error.line, ...at, params }];
   },
 };
@@ -61,7 +67,11 @@ export const leak: Detector = {
   id: 'leak',
   run({ trace, memory }) {
     const last = trace.end.reason === 'exit' && trace.steps.length ? trace.steps.length - 1 : null;
-    return (memory?.leaks?.leaks ?? []).map((l): Finding => {
+    // direct and indirect leaks (a list's nodes) come from one line: report their sum
+    const perLine = new Map<number, number>();
+    for (const l of memory?.leaks?.leaks ?? []) perLine.set(l.allocLine, (perLine.get(l.allocLine) ?? 0) + l.bytes);
+    return [...perLine].map(([allocLine, bytes]): Finding => {
+      const l = { allocLine, bytes };
       const blocks = last === null ? [] : trace.steps[last].heap.filter(b => b.state === 'live' && b.allocLine === l.allocLine);
       return { id: 'leak', severity: 'error', line: l.allocLine, step: last, variables: [],
         blockIds: blocks.length === 1 ? [blocks[0].id] : [], params: { bytes: l.bytes, allocLine: l.allocLine } };

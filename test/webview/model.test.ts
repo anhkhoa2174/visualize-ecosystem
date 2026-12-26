@@ -57,3 +57,22 @@ describe('helpers', () => {
     expect(splitArgs(`a "b c" 'd''e' f\\ g ""`)).toEqual(['a', 'b c', 'de', 'f g', '']);
   });
 });
+
+describe('what the reader sees at a step', () => {
+  const note: Finding = { id: 'dangling', severity: 'note', line: 8, step: 1, blockIds: [], variables: ['p'], params: { name: 'p' } };
+  const t = trace([step(1, []), step(2, []), step(3, [])]);
+  it('keeps a note back until its step is reached', () => {
+    expect([0, 1, 2].map(i => buildViewModel(t, [note], i).findings.length)).toEqual([0, 1, 1]);
+  });
+  it('shows the source of the line about to run', () => {
+    expect(buildViewModel(t, [], 1, ['a();', '  *p = 42;']).lineText).toBe('*p = 42;');
+  });
+  it('does not print the size of an untyped block twice', () => {
+    const untyped = trace([step(1, [], '', [{ ...block, value: null }])]);
+    const b = buildViewModel(untyped, [], 0).blocks[0];
+    expect(`${b.title} ${b.size} ${b.cell.text}`.match(/4 byte/g)).toHaveLength(1);
+  });
+  it('says when the output was cut', () => {
+    expect(buildViewModel(trace([step(1, [])], { truncated: true }), [], 0).output).toContain('output bị cắt');
+  });
+});

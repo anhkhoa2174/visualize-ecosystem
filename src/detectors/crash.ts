@@ -1,4 +1,4 @@
-import { dereferences, pointers } from './common';
+import { dereferences, visiblePointers } from './common';
 import type { AnalysisInput, Detector, Finding } from './types';
 
 const RETURN_WARNING = '-Wreturn-local-addr';
@@ -20,7 +20,7 @@ export const crash: Detector = {
     const { end } = trace;
     if (end.reason !== 'signal' || end.signal !== 'SIGSEGV' || !end.line || last < 0) return [];
     const text = sourceLines[end.line - 1] ?? '';
-    const nulls = pointers(trace.steps[last]).filter(p => p.value.status === 'null' && dereferences(text, p.name));
+    const nulls = visiblePointers(trace.steps[last]).filter(p => p.value.status === 'null' && dereferences(text, p.name));
     const name = nulls.length === 1 ? nulls[0].name : null;
     const source = nulledFunctions(input).find(f =>
       name ? sourceLines.some(l => new RegExp(`\\b${name}\\s*=\\s*${f.func}\\s*\\(`).test(l)) : text.includes(`*${f.func}(`));
@@ -37,7 +37,7 @@ export const deadFrame: Detector = {
     const out: Finding[] = [];
     trace.steps.forEach((step, index) => {
       const text = sourceLines[step.line - 1] ?? '';
-      for (const p of pointers(step)) {
+      for (const p of visiblePointers(step)) {
         if (p.value.status !== 'dead-frame' || !dereferences(text, p.name) || seen.has(`${step.line}/${p.name}`)) continue;
         seen.add(`${step.line}/${p.name}`);
         out.push({ id: 'return-local', severity: 'error', line: step.line, step: index, blockIds: [], variables: [p.name],

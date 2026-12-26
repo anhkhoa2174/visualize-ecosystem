@@ -1,9 +1,13 @@
 import type { Finding } from './detectors/types';
 import type { Trace } from './trace/types';
 
+export type MemoryState = 'checked' | 'checking' | 'off' | 'incomplete';
+
 export type ToWebview =
   | { type: 'init'; argsText: string; stdin: string }
-  | { type: 'load'; trace: Trace; findings: Finding[]; memoryChecked: boolean }
+  | { type: 'load'; trace: Trace; source: string[]; findings: Finding[]; memory: MemoryState }
+  | { type: 'findings'; findings: Finding[]; memory: MemoryState }
+  | { type: 'clear' }
   | { type: 'goToLine'; line: number }
   | { type: 'stale' }
   | { type: 'progress'; text: string };
@@ -11,4 +15,5 @@ export type FromWebview =
   | { type: 'ready' }
   | { type: 'step'; line: number }
   | { type: 'rerun'; args: string[]; argsText: string; stdin: string }
-  | { type: 'stop' };
+  | { type: 'stop' }
+  | { type: 'enableCheck' };

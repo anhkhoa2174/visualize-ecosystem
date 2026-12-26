@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { languageOf } from './build';
 import { ui } from './i18n/vi';
-import type { FromWebview, ToWebview } from './messages';
+import type { FromWebview, MemoryState, ToWebview } from './messages';
 import { visualize } from './pipeline';
 import { checkToolchain, installCommand } from './toolchain';
 import type { Trace } from './trace/types';
@@ -41,14 +41,15 @@ export class VizPanel {
     this.panel.webview.onDidReceiveMessage((m: FromWebview) => this.receive(m), null, this.subscriptions);
     this.panel.onDidDispose(() => this.dispose(), null, this.subscriptions);
     this.subscriptions.push(
+      vscode.workspace.onDidOpenTextDocument(opened => { if (this.same(opened)) this.doc = opened; }),
       vscode.workspace.onDidChangeTextDocument(e => {
-        if (e.document === this.doc && e.contentChanges.length) this.post({ type: 'stale' });
+        if (this.same(e.document) && e.contentChanges.length) this.post({ type: 'stale' });
       }),
       vscode.workspace.onDidSaveTextDocument(saved => {
-        if (saved === this.doc && !this.saving && vscode.workspace.getConfiguration('cppviz').get('runOnSave')) void this.run();
+        if (this.same(saved) && !this.saving && vscode.workspace.getConfiguration('cppviz').get('runOnSave')) void this.run();
       }),
       vscode.window.onDidChangeTextEditorSelection(e => {
-        if (e.textEditor.document === this.doc && e.kind === vscode.TextEditorSelectionChangeKind.Mouse)
+        if (this.same(e.textEditor.document) && e.kind === vscode.TextEditorSelectionChangeKind.Mouse)
           this.post({ type: 'goToLine', line: e.selections[0].active.line + 1 });
       }),
       vscode.window.onDidChangeVisibleTextEditors(() => this.highlight()),
@@ -58,15 +59,21 @@ export class VizPanel {
   static show(ctx: vscode.ExtensionContext, doc: vscode.TextDocument, diagnostics: vscode.DiagnosticCollection): VizPanel {
     const existing = VizPanel.current;
     if (!existing) return (VizPanel.current = new VizPanel(ctx, doc, diagnostics));
-    if (existing.doc !== doc) {
+    if (!existing.same(doc)) {
+      existing.abort?.abort();
       existing.highlight(true);
+      existing.post({ type: 'clear' });
       existing.doc = doc;
       existing.line = 0;
       existing.restoreInput();
-    }
+    } else existing.doc = doc;
     existing.panel.reveal(undefined, true);
     if (existing.ready) void existing.run();
     return existing;
+  }
+
+  private same(doc: vscode.TextDocument): boolean {
+    return doc.uri.toString() === this.doc.uri.toString();
   }
 
   private restoreInput() {
@@ -99,6 +106,10 @@ export class VizPanel {
         void this.ctx.workspaceState.update(splitKey(this.doc), this.input);
         void this.run();
         break;
+      case 'enableCheck':
+        void vscode.workspace.getConfiguration('cppviz').update('recordOnly', false, vscode.ConfigurationTarget.Global)
+          .then(() => this.run());
+        break;
       case 'stop':
         this.abort?.abort();
         break;
@@ -107,9 +118,9 @@ export class VizPanel {
 
   private highlight(clear = false) {
     for (const editor of vscode.window.visibleTextEditors) {
-      if (editor.document !== this.doc) continue;
-      const shown = !clear && this.line > 0 && this.line <= this.doc.lineCount;
-      const range = shown ? this.doc.lineAt(this.line - 1).range : undefined;
+      if (!this.same(editor.document)) continue;
+      const shown = !clear && this.line > 0 && this.line <= editor.document.lineCount;
+      const range = shown ? editor.document.lineAt(this.line - 1).range : undefined;
       editor.setDecorations(this.decoration, range ? [range] : []);
       if (range) editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     }
@@ -150,26 +161,40 @@ export class VizPanel {
         this.saving = true;
         try { if (!(await doc.save())) return; } finally { this.saving = false; }
       }
+      // taken right after saving: an edit made while a dialog is open must still mark the view stale
+      const version = doc.version;
+      const source = doc.getText().split(/\r?\n/);
       if (!(await this.toolsReady()) || !(await this.consent()) || !current()) return;
       this.post({ type: 'progress', text: ui.running });
-      const version = doc.version;
       const config = vscode.workspace.getConfiguration('cppviz');
+      const recordOnly = config.get('recordOnly', false);
+      const stale = () => { if (doc.version !== version) this.post({ type: 'stale' }); };
+      let shown = false;
       const result = await visualize({
         source: doc.fileName, args: this.input.args, stdin: this.input.stdin,
         maxSteps: config.get('maxSteps', 1000), timeoutMs: config.get('timeoutSeconds', 60) * 1000,
-        extraFlags: config.get('extraCompileFlags', []), recordOnly: config.get('recordOnly', false), signal: abort.signal,
+        extraFlags: config.get('extraCompileFlags', []), recordOnly, signal: abort.signal,
+        onTrace: trace => {
+          if (!current()) return;
+          shown = true;
+          this.lastTrace = trace;
+          this.diagnostics.clear();
+          this.post({ type: 'load', trace, source, findings: [], memory: recordOnly ? 'off' : 'checking' });
+          stale();
+        },
       }, { extensionDir: this.ctx.extensionPath, cacheDir: this.ctx.globalStorageUri.fsPath });
       if (!current()) return;
-      this.diagnostics.clear();
       if (!result.ok) {
+        this.diagnostics.clear();
         this.report(result.diagnostics);
         const first = result.diagnostics.find(d => d.severity === 'error');
+        this.post({ type: 'clear' });
         this.post({ type: 'progress', text: ui.failed(first ? `${first.line}: ${first.message}` : 'gcc') });
         return;
       }
-      this.lastTrace = result.trace;
-      this.post({ type: 'load', trace: result.trace, findings: result.findings, memoryChecked: result.memoryChecked });
-      if (doc.version !== version) this.post({ type: 'stale' });
+      const memory: MemoryState = result.memoryChecked ? 'checked' : recordOnly ? 'off' : 'incomplete';
+      if (shown) this.post({ type: 'findings', findings: result.findings, memory });
+      stale();
     } catch (error) {
       if (current()) this.post({ type: 'progress', text: ui.failed((error as Error).message) });
     }
@@ -207,15 +232,23 @@ export class VizPanel {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${asset('style.css')}"></head>
 <body>
-<header>
-  <input type="text" id="args" placeholder="${ui.args}" aria-label="${ui.args}">
-  <textarea id="stdin" rows="1" placeholder="${ui.stdin}" aria-label="${ui.stdin}"></textarea>
-  <button id="rerun">${ui.rerun}</button><button id="stop">${ui.stop}</button>
+<header class="toolbar">
+  <button id="first" title="${ui.first}" aria-label="${ui.first}">⇤</button>
+  <button id="back" title="${ui.back}" aria-label="${ui.back}">◀</button>
+  <button id="next" title="${ui.next}" aria-label="${ui.next}">▶</button>
+  <button id="last" title="${ui.last}" aria-label="${ui.last}">⇥</button>
+  <input type="range" id="slider" min="0" max="0" value="0" aria-label="${ui.step}">
+  <span id="position"></span>
+  <button id="rerun" class="secondary" title="${ui.rerun}" aria-label="${ui.rerun}">⟳</button>
+  <button id="stop" class="secondary" title="${ui.stop}" aria-label="${ui.stop}">■</button>
 </header>
+<details class="inputs"><summary>${ui.inputs}</summary>
+  <input type="text" id="args" placeholder="${ui.args}" aria-label="${ui.args}">
+  <textarea id="stdin" rows="3" placeholder="${ui.stdin}" aria-label="${ui.stdin}"></textarea>
+</details>
 <div id="status" role="status"></div>
+<div id="banner" hidden><span id="note"></span><button id="enable">${ui.enableCheck}</button></div>
 <main id="view"></main>
-<footer><button id="back">${ui.back}</button><span id="position"></span><button id="next">${ui.next}</button>
-<input type="range" id="slider" min="0" max="0" value="0" aria-label="${ui.step}"></footer>
 <script nonce="${nonce}" src="${asset('webview.js')}"></script>
 </body></html>`;
   }

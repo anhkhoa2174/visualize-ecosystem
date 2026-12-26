@@ -40,6 +40,13 @@ exports.run = async function () {
   assert.strictEqual(printed, 'moi');
   console.log('ok - builds the latest content');
 
+  const broken = await vscode.workspace.openTextDocument(join(root, 'broken.c'));
+  await vscode.window.showTextDocument(broken, vscode.ViewColumn.One);
+  await vscode.commands.executeCommand('cppviz.visualizeFile');
+  await until('the old view to be cleared', () => panel.log.filter(e => e === 'out:clear').length >= 2);
+  assert.ok(vscode.languages.getDiagnostics(broken.uri).length > 0);
+  console.log('ok - clears the view and lists errors for a file that does not compile');
+
   const loop = await vscode.workspace.openTextDocument(join(root, 'loop.c'));
   await vscode.window.showTextDocument(loop, vscode.ViewColumn.One);
   await vscode.commands.executeCommand('cppviz.visualizeFile');

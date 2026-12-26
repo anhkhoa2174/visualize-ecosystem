@@ -44,7 +44,8 @@ function cellNode(cell: Cell, again: () => void): HTMLElement {
 function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.innerHTML = '<defs><marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>';
+  const marker = (id: string) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`;
+  svg.innerHTML = `<defs>${marker('head')}${marker('head-bad')}</defs>`;
   memory.append(svg);
   const origin = memory.getBoundingClientRect();
   const find = (id: string) => [...root.querySelectorAll<HTMLElement>('[data-id]')].find(n => n.dataset.id === id);
@@ -59,48 +60,70 @@ function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel) {
     const path = document.createElementNS(NS, 'path');
     path.setAttribute('class', `arrow ${arrow.status}`);
     path.setAttribute('d', `M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 + (right ? -bend : bend)} ${y2}, ${x2} ${y2}`);
-    path.setAttribute('marker-end', 'url(#head)');
+    path.setAttribute('marker-end', `url(#${arrow.status === 'freed' || arrow.status === 'dead-frame' ? 'head-bad' : 'head'})`);
     svg.append(path);
   }
+}
+
+function frameNode(title: string, cells: Cell[], again: () => void): HTMLElement {
+  const box = el('div', 'card frame');
+  box.append(el('h4', '', title), ...(cells.length ? cells.map(c => cellNode(c, again)) : [el('p', 'empty', ui.emptyFrame)]));
+  return box;
+}
+
+function findingNode(f: ViewModel['findings'][number]): HTMLElement {
+  const box = el('article', `finding ${f.severity}${f.current ? ' current' : ''}`);
+  const details = document.createElement('details');
+  details.open = f.current && f.severity === 'error';
+  const summary = document.createElement('summary');
+  summary.append(el('span', 'badge', f.severity === 'error' ? '⚠' : 'ℹ'), prose('span', 'what', f.what), el('span', 'where', `:${f.line}`));
+  details.append(summary, prose('p', '', f.cause), prose('p', 'fix', `${ui.fix}: ${f.fix}`));
+  if (f.step === null) details.append(el('small', '', ui.lineOnly));
+  box.append(details);
+  if (f.step !== null && !f.current) {
+    const jump = el('button', 'jump', ui.jump);
+    jump.dataset.step = String(f.step);
+    box.append(jump);
+  }
+  return box;
 }
 
 export function render(root: HTMLElement, vm: ViewModel): void {
   const again = () => render(root, vm);
   root.replaceChildren();
 
+  if (vm.line) {
+    const bar = el('div', 'linebar');
+    bar.append(el('span', 'label', ui.nextLine(vm.line)), el('code', '', vm.lineText));
+    root.append(bar);
+  }
+  if (vm.ending) root.append(el('p', 'ending', vm.ending));
+  // only a current error goes above the picture; everything else must not push it down
+  const above = vm.findings.filter(f => f.current && f.severity === 'error');
+  root.append(...above.map(findingNode));
+
   const memory = el('div', 'memory');
   const stack = el('section', 'stack');
-  stack.append(el('h3', '', ui.stack));
-  for (const frame of vm.frames) {
-    const box = el('div', 'frame');
-    box.append(el('h4', '', frame.title), ...frame.cells.map(c => cellNode(c, again)));
-    stack.append(box);
-  }
+  stack.append(el('h3', '', ui.stack), ...vm.frames.map(f => frameNode(f.title, f.cells, again)));
   const heap = el('section', 'heap');
   heap.append(el('h3', '', ui.heap));
+  if (!vm.blocks.length) heap.append(el('p', 'empty', ui.emptyHeap));
   for (const block of vm.blocks) {
-    const box = el('div', `block${block.freed ? ' freed' : ''}${block.changed ? ' changed' : ''}`);
+    const box = el('div', `card block${block.freed ? ' freed' : ''}${block.changed ? ' changed' : ''}`);
     box.dataset.id = block.id;
-    box.append(el('h4', '', block.title), cellNode(block.cell, again));
+    const head = el('h4', '', block.title);
+    head.append(el('span', 'chip', block.size));
+    if (block.freed) head.append(el('span', 'chip danger', ui.freed));
+    box.append(head, cellNode(block.cell, again));
     heap.append(box);
   }
   memory.append(stack, heap);
   root.append(memory);
-  if (vm.ending) root.append(el('p', 'ending', vm.ending));
 
+  const others = vm.findings.filter(f => !above.includes(f));
   const findings = el('section', 'findings');
   if (!vm.findings.length) findings.append(el('p', 'empty', ui.noFinding));
-  for (const f of vm.findings) {
-    const box = el('article', `finding ${f.severity}${f.current ? ' current' : ''}`);
-    box.append(prose('strong', '', `${f.severity === 'error' ? '⚠' : 'ℹ'} ${f.what}`), prose('p', '', f.cause), prose('p', 'fix', `${ui.fix}: ${f.fix}`));
-    if (f.step === null) box.append(el('small', '', ui.lineOnly));
-    else if (!f.current) {
-      const jump = el('button', 'jump', ui.jump);
-      jump.dataset.step = String(f.step);
-      box.append(jump);
-    }
-    findings.append(box);
-  }
+  if (others.length) findings.append(el('h3', '', ui.inThisRun), ...others.map(findingNode));
   root.append(findings);
 
   if (vm.output) {

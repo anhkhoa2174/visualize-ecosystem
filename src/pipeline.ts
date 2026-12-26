@@ -7,7 +7,7 @@ import { analyze, type Finding } from './detectors';
 import { record } from './record';
 import type { Trace } from './trace/types';
 
-export interface VisualizeOptions { source: string; args: string[]; stdin: string; maxSteps: number; timeoutMs: number; extraFlags: string[]; recordOnly: boolean; signal?: AbortSignal }
+export interface VisualizeOptions { source: string; args: string[]; stdin: string; maxSteps: number; timeoutMs: number; extraFlags: string[]; recordOnly: boolean; signal?: AbortSignal; onTrace?: (trace: Trace) => void }
 export type VisualizeResult = { ok: false; diagnostics: CompilerDiagnostic[] } | { ok: true; trace: Trace; findings: Finding[]; memoryChecked: boolean }
 
 export async function visualize(o: VisualizeOptions, dirs: { extensionDir: string; cacheDir: string }): Promise<VisualizeResult> {
@@ -21,12 +21,16 @@ export async function visualize(o: VisualizeOptions, dirs: { extensionDir: strin
     const run = { source: o.source, args: o.args, stdin: o.stdin, timeoutMs: o.timeoutMs, signal: o.signal, recorderDir };
     const trace = await record({ ...run, binary: built.binary, libviz, workDir: join(work, 'record'), maxSteps: o.maxSteps });
 
+    o.onTrace?.(trace);
+
     let memory: MemoryCheck | null = null;
     const hung = trace.end.reason === 'timeout' || trace.end.reason === 'stopped';
     if (!o.recordOnly && !hung && !o.signal?.aborted) {
       try {
         const asan = await buildProgram({ source: o.source, outDir: join(work, 'asan'), extraFlags: o.extraFlags, sanitize: true });
-        if (asan.ok) memory = await checkMemory({ ...run, binary: asan.binary, workDir: join(work, 'check') });
+        // a program that ran into the step limit is probably looping: do not wait a whole timeout for it
+        const timeoutMs = trace.end.reason === 'step-limit' ? Math.min(o.timeoutMs, 10000) : o.timeoutMs;
+        if (asan.ok) memory = await checkMemory({ ...run, timeoutMs, binary: asan.binary, workDir: join(work, 'check') });
       } catch { /* the trace is still worth showing */ }
     }
     const findings = analyze({ trace, memory, diagnostics: built.diagnostics, sourceLines });
