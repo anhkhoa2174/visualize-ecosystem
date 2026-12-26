@@ -118,3 +118,4 @@ pre { white-space: pre-wrap; background: var(--vscode-textCodeBlock-background);
 .cycle .link::after { content: ' →'; }
 .stack details > summary { cursor: pointer; margin: 4px 0; font-weight: 600; font-size: .9em; }
 .search-note { opacity: .75; font-size: .9em; margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line); }
+.search-note.missed { opacity: 1; border-color: var(--bad); }

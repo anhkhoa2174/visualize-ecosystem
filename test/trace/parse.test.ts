@@ -12,13 +12,13 @@ describe('parseTrace', () => {
     expect(t.steps).toHaveLength(1);
     expect(t.end.reason).toBe('exit');
   });
-  it('treats a missing end line as stopped', () => {
-    expect(parseTrace(`${header}\n${step}\n`).end).toEqual({ kind: 'end', reason: 'stopped' });
+  it('treats a missing end line as a recorder failure', () => {
+    expect(parseTrace(`${header}\n${step}\n`).end).toEqual({ kind: 'end', reason: 'recorder-error' });
   });
   it('ignores a truncated last line', () => {
     const t = parseTrace(`${header}\n${step}\n{"kind":"st`);
     expect(t.steps).toHaveLength(1);
-    expect(t.end.reason).toBe('stopped');
+    expect(t.end.reason).toBe('recorder-error');
   });
   it('rejects an unknown version', () => {
     expect(() => parseTrace(header.replace('"version":1', '"version":2'))).toThrow('version 2');

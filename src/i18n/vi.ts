@@ -104,7 +104,7 @@ export function explain(f: Finding): { what: string; cause: string; fix: string 
 }
 
 export const endText = (reason: EndReason,
-  detail: { exitCode?: number; signal?: string; line?: number; threads?: ThreadState[]; locks?: LockState[] }): string => {
+  detail: { exitCode?: number; signal?: string; line?: number; threads?: ThreadState[]; locks?: LockState[]; self?: boolean }): string => {
   const at = detail.line ? ` ở dòng ${detail.line}` : '';
   switch (reason) {
     case 'exit': return `Chương trình kết thúc (mã ${detail.exitCode ?? '?'}).`;
@@ -113,7 +113,8 @@ export const endText = (reason: EndReason,
     case 'step-limit': return 'Đã tới giới hạn số bước hoặc dung lượng. Phần còn lại không được ghi.';
     case 'timeout': return 'Quá thời hạn. Chỉ xem được các bước đã ghi.';
     case 'stopped': return 'Đã dừng. Chỉ xem được các bước đã ghi.';
-    case 'deadlock': return detail.threads?.length === 1 ? `Deadlock${at}: thread đang chờ chính mutex nó giữ.`
+    case 'recorder-error': return 'Công cụ ghi gặp lỗi giữa chừng. Chỉ xem được các bước đã ghi.';
+    case 'deadlock': return detail.self ? `Deadlock${at}: thread đang chờ chính mutex nó giữ.`
       : `Deadlock${at}: các thread đang chờ nhau thành vòng.`;
     case 'stuck': return `Chương trình bị kẹt${at}: không thread nào đi tiếp được.${waitText(detail.threads ?? [], detail.locks ?? [])}`;
   }
@@ -147,7 +148,9 @@ export const threadText = {
   noneFound: (n: number) => `Đã thử ${n} thứ tự chạy, không thấy deadlock. Điều này không chứng minh chương trình không thể deadlock.`,
   foundAfter: (n: number) => `Deadlock này chỉ xảy ra với một số thứ tự chạy; hình đang chiếu một thứ tự như vậy (tìm thấy ở lần thử thứ ${n}). Chạy bình thường có thể không gặp.`,
   unfinished: (n: number) => `${n} lần không kết thúc kịp.`,
-  unsupported: 'Chương trình dùng kiểu đồng bộ mà công cụ chưa theo dõi được (semaphore, rwlock…), nên kết quả có thể thiếu.',
+  unsupported: 'Chương trình chờ bằng cách mà công cụ chưa theo dõi đầy đủ (future, semaphore, rwlock…) hoặc có quá nhiều thread/mutex, nên kết quả có thể thiếu.',
+  stuckOrder: 'Chỗ kẹt này phụ thuộc vào thứ tự các thread chạy; hình đang chiếu một thứ tự chạy gây kẹt. Chạy bình thường có thể không gặp.',
+  missed: (kind: 'deadlock' | 'stuck') => `Đã tìm thấy ${kind === 'deadlock' ? 'deadlock' : 'chỗ kẹt'} ở một thứ tự chạy, nhưng phần được ghi dừng trước khi tới đó. Tăng cppviz.maxSteps hoặc cppviz.timeoutSeconds để xem.`,
   nextLine: (id: number, line: number) => `Thread ${id} sắp chạy dòng ${line}`,
   ran: (id: number, line: number) => `Thread ${id}, dòng ${line} vừa chạy`,
   turn: (id: number) => `Đến lượt Thread ${id}.`,

@@ -174,7 +174,7 @@ describe('end of a blocked program', () => {
     expect(endText('stuck', { line: 1, threads, locks: [] })).toContain('Thread 0 chờ thread 1 kết thúc; thread 1 chờ condition variable.');
   });
   it('does not speak of several threads for a single one', () => {
-    expect(endText('deadlock', { line: 5, threads: [thread(0, 'mutex')] })).toBe('Deadlock ở dòng 5: thread đang chờ chính mutex nó giữ.');
+    expect(endText('deadlock', { line: 5, self: true })).toBe('Deadlock ở dòng 5: thread đang chờ chính mutex nó giữ.');
   });
   it('describes a deadlock', () => {
     expect(endText('deadlock', { line: 5 })).toBe('Deadlock ở dòng 5: các thread đang chờ nhau thành vòng.');

@@ -2,7 +2,7 @@
 import { threadText as words } from '../src/i18n/vi';
 import type { SearchResult } from '../src/search';
 import { waitCycle } from '../src/detectors/locks';
-import type { Frame, Step, ThreadState } from '../src/trace/types';
+import type { EndReason, Frame, Step, ThreadState } from '../src/trace/types';
 import type { FrameView } from './model';
 
 export interface ThreadView { id: number; running: boolean; state: ThreadState['state']; status: string; holds: string[]; waits: string | null; inCycle: boolean; func: string | null; frames: FrameView[] }
@@ -27,7 +27,8 @@ export function threadViews(step: Step, framesById: Map<string, FrameView>): Thr
 }
 
 /** Thread 1, chờ, m2, giữ bởi, Thread 2, …, back to Thread 1. */
-export function cycleChain(step: Step): string[] | null {
+export function cycleChain(step: Step | undefined): string[] | null {
+  if (!step) return null;
   const cycle = waitCycle(step.threads ?? [], step.locks ?? []);
   if (!cycle) return null;
   const chain = [words.name(cycle[0].id)];
@@ -39,10 +40,15 @@ export function cycleChain(step: Step): string[] | null {
   return chain;
 }
 
-export function searchNote(search: SearchResult | undefined): string | null {
+/** The search saw a deadlock or a hang, but the recording stops before it. */
+export const searchMissed = (search: SearchResult | undefined, end: EndReason) =>
+  (search?.outcome === 'deadlock' || search?.outcome === 'stuck') && end !== 'deadlock' && end !== 'stuck';
+
+export function searchNote(search: SearchResult | undefined, end: EndReason): string | null {
   if (!search || search.outcome === 'single-thread') return null;
+  if (search.outcome !== 'none' && searchMissed(search, end)) return words.missed(search.outcome);
   if (search.outcome === 'deadlock') return search.tried > 1 ? words.foundAfter(search.tried) : null;
-  const notes = search.outcome === 'none' ? [words.noneFound(search.tried)] : [];
+  const notes = [search.outcome === 'none' ? words.noneFound(search.tried) : words.stuckOrder];
   if (search.unfinished) notes.push(words.unfinished(search.unfinished));
   if (search.unsupported) notes.push(words.unsupported);
   return notes.join(' ') || null;

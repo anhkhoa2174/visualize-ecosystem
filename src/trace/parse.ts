@@ -16,5 +16,5 @@ export function parseTrace(jsonl: string): Trace {
     else if (record.kind === 'end') end = record;
   }
   if (!header) throw new Error('Trace has no header');
-  return { header, steps, end: end ?? { kind: 'end', reason: 'stopped' } };
+  return { header, steps, end: end ?? { kind: 'end', reason: 'recorder-error' } };
 }

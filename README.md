@@ -19,6 +19,7 @@ Mẫu để thử nằm trong `samples/memory/` và `samples/threads/` (file `_b
 - Panel hiện thẻ từng thread (hàm đang chạy, mutex đang giữ, đang chờ), stack riêng của mỗi thread, mutex ghi rõ thread nào giữ, và chuỗi **vòng chờ** khi bị deadlock.
 - Nhận ra: deadlock vòng, tự khóa hai lần, thread thoát khi còn giữ khóa.
 - "Đã thử N thứ tự chạy, không thấy deadlock" không chứng minh chương trình không thể deadlock.
+- Thread đang chờ dữ liệu (`read`, `recv`, `accept`, `poll`, `select`, `epoll_wait`, `sigwait`, barrier, `future`…) nhường lượt cho thread khác. Với chương trình có I/O, thứ tự chạy giữa các lần ghi có thể khác nhau đôi chút.
 
 ## Lưu ý
 Chương trình của bạn **chạy thật trên máy, và chạy hơn một lần** (dò thứ tự thread, ghi từng bước, kiểm tra bộ nhớ, đếm lần lặp bị lỗi). Đừng chạy code bạn không tin tưởng.
@@ -28,7 +29,7 @@ Chương trình của bạn **chạy thật trên máy, và chạy hơn một l�
 - Mảng lớn và đệ quy sâu bị cắt bớt khi hiển thị; trace dừng ở khoảng 30 MB.
 - Chạy từng dòng bằng GDB chậm, chỉ hợp với chương trình nhỏ, một file. Mặc định ghi 1.000 bước, thời hạn 60 giây.
 - Vòng lặp viết gọn trên **một dòng** được coi là một bước; nếu nó chạy mãi thì chỉ dừng khi hết thời hạn hoặc bấm Dừng.
-- Chưa theo dõi được semaphore, rwlock, spinlock, `std::atomic`, khóa giữa các tiến trình; data race không được phát hiện. Tối đa 64 thread và 256 mutex.
+- Chưa hiển thị được semaphore, rwlock, spinlock, `std::atomic`, khóa giữa các tiến trình; data race không được phát hiện. Tối đa 64 thread và 256 mutex.
 - Trong chương trình nhiều thread, lỗi bộ nhớ chỉ chỉ ra dòng, không rõ bước; lượt kiểm tra bộ nhớ chạy theo thứ tự của hệ điều hành, và bị bỏ qua khi chương trình bị kẹt.
 - Tắt kiểm tra lỗi (`cppviz.recordOnly`) cũng tắt lượt dò deadlock.
 - "Chưa nhận ra lỗi nào" không có nghĩa là chương trình đúng: extension chỉ nói về lần chạy đã ghi.

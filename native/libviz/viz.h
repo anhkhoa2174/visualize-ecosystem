@@ -16,7 +16,8 @@ void viz_double_free(void *p);                      /* GDB sets a breakpoint her
 /* thread scheduler (sched.c) */
 #define VIZ_MAX_THREADS 64
 #define VIZ_MAX_LOCKS 256
-enum { VIZ_T_UNUSED, VIZ_T_READY, VIZ_T_MUTEX, VIZ_T_COND, VIZ_T_JOIN, VIZ_T_OTHER, VIZ_T_DONE };
+enum { VIZ_T_UNUSED, VIZ_T_READY, VIZ_T_MUTEX, VIZ_T_COND, VIZ_T_JOIN, VIZ_T_OTHER, VIZ_T_DONE,
+       VIZ_T_OUTSIDE /* blocked in the kernel without the turn */ };
 enum { VIZ_OUT_DEADLOCK = 1, VIZ_OUT_STUCK = 2 };
 struct viz_thread { uint32_t state, target_thread; uint64_t waits_on; };
 struct viz_lock { uint64_t addr; int32_t owner; uint32_t depth; };

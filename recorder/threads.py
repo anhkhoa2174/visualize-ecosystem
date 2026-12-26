@@ -7,7 +7,7 @@ import gdb
 
 THREAD = struct.Struct("=IIQ")  # struct viz_thread
 LOCK = struct.Struct("=QiI")  # struct viz_lock
-STATES = {1: "ready", 2: "mutex", 3: "cond", 4: "join", 5: "other", 6: "done"}
+STATES = {1: "ready", 2: "mutex", 3: "cond", 4: "join", 5: "other", 6: "done", 7: "other"}
 SYMBOL = re.compile(r"^(.+?)(?: \+ (\d+))? in section")
 
 
@@ -46,6 +46,20 @@ def source_breakpoints(source, symtab):
     return [gdb.Breakpoint(source=source, line=line, internal=True, temporary=True) for line in lines]
 
 
+def select_a_live_thread():
+    """True if the selected thread had ended, so that another one was selected instead."""
+    if not gdb.selected_inferior().pid:
+        return False
+    try:
+        thread = gdb.selected_thread()
+        if thread is not None and thread.is_valid():
+            return False
+    except (gdb.error, SystemError):  # GDB has already forgotten the thread
+        pass
+    gdb.selected_inferior().threads()[0].switch()
+    return True
+
+
 def follow(source, symtab, user_frame):
     """Stopped in viz_switched: bring the new token holder to its next position in the source."""
     while True:
@@ -58,6 +72,8 @@ def follow(source, symtab, user_frame):
         for point in points:
             point.thread = thread
         gdb.execute("continue", to_string=True)
+        while select_a_live_thread():  # that thread ended on the way
+            gdb.execute("continue", to_string=True)
         for point in points:
             if point.is_valid():
                 point.delete()
@@ -88,7 +104,11 @@ class Locks:
     def __init__(self):
         self.names = {}  # address -> name, fixed the first time it is seen
 
-    def name(self, address):
+    def unnamed(self):
+        return [l["address"] for l in self.read() if l["address"] not in self.names]
+
+    def name(self, address, variables=()):
+        """A global keeps its symbol name; otherwise the local, or the pointer to a heap object."""
         if address not in self.names:
             found = SYMBOL.match(gdb.execute("info symbol %#x" % address, to_string=True))
             label = None
@@ -96,6 +116,13 @@ class Locks:
                 base, offset = found.group(1), int(found.group(2) or 0)
                 symbol = gdb.lookup_global_symbol(base) or gdb.lookup_static_symbol(base)
                 label = base + (field_path(symbol.type, offset) if symbol else "")
+            for name, start, type_, through_pointer in variables:
+                if label or not start <= address < start + type_.sizeof:
+                    continue
+                path = field_path(type_, address - start)
+                if through_pointer:
+                    path = "->" + path[1:] if path.startswith(".") else path
+                label = name + path
             self.names[address] = label or "mutex %d" % (len(self.names) + 1)
         return self.names[address]
 

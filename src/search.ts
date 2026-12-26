@@ -27,6 +27,8 @@ export async function searchSchedules(o: SearchOptions): Promise<SearchResult> {
   const deadline = Date.now() + (o.budgetMs ?? 10000);
   const max = o.maxSchedules ?? 50;
 
+  let finished: number[] | null = null;  // an order that ran to its end, if the default one does not
+  let defaultEnded = true;
   await withPreload(o.libviz, async libviz => {
     for (let i = 0; i < max && !o.signal?.aborted; i++) {
       const left = deadline - Date.now();
@@ -42,7 +44,8 @@ export async function searchSchedules(o: SearchOptions): Promise<SearchResult> {
       result.tried++;
       let found: { outcome: string; schedule: number[]; unsupported: boolean } | null = null;
       try { found = JSON.parse(readFileSync(resultFile, 'utf8')); } catch { /* killed or crashed */ }
-      if (r.timedOut || found?.outcome === 'no-progress') result.unfinished++;
+      if (r.timedOut || found?.outcome === 'no-progress') { result.unfinished++; if (i === 0) defaultEnded = false; }
+      else if (found?.outcome === 'done') finished ??= found.schedule;
       if (!found) continue;
       result.unsupported ||= found.unsupported;
       if (found.outcome === 'deadlock' || (found.outcome === 'stuck' && result.outcome === 'none')) {
@@ -52,5 +55,6 @@ export async function searchSchedules(o: SearchOptions): Promise<SearchResult> {
       }
     }
   });
+  if (result.outcome === 'none' && !defaultEnded && finished) result.schedule = finished;
   return result;
 }

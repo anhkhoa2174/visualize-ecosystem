@@ -17,15 +17,17 @@ export async function record(o: RecordOptions): Promise<Trace> {
   const stdinFile = join(o.workDir, 'stdin');
   const stdoutFile = join(o.workDir, 'stdout');
   const traceFile = join(o.workDir, 'trace.jsonl');
+  const scheduleFile = join(o.workDir, 'schedule');  // too long for an environment variable
   const configFile = join(o.workDir, 'config.json');
   rmSync(traceFile, { force: true });
   rmSync(stdoutFile, { force: true });
   writeFileSync(stdinFile, o.stdin);
+  writeFileSync(scheduleFile, (o.schedule ?? []).join(','));
   const source = resolve(o.source);
   const r = await withPreload(o.libviz, libviz => {
     writeFileSync(configFile, JSON.stringify({ source, language: languageOf(source), libviz, args: o.args,
       stdinFile, stdoutFile, traceFile, maxSteps: o.maxSteps,
-      schedule: o.schedule ?? [], nativeDir: resolve(o.recorderDir, '..', 'native', 'libviz') }));
+      scheduleFile: o.schedule?.length ? scheduleFile : null, nativeDir: resolve(o.recorderDir, '..', 'native', 'libviz') }));
     return run('gdb', ['-nx', '-q', '-batch', '-x', join(o.recorderDir, 'record.py'), o.binary], {
       cwd: dirname(source), timeoutMs: o.timeoutMs, signal: o.signal,
       env: { ...process.env, VIZ_CONFIG: configFile, SHELL: '/bin/sh' },

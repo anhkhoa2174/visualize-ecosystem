@@ -3,13 +3,13 @@ import { endText, explain, threadText, ui } from '../src/i18n/vi';
 import type { PointerStatus, Step, Trace, Value, Variable } from '../src/trace/types';
 import { narrate, shortAddr, type Story } from './narrate';
 import type { SearchResult } from '../src/search';
-import { allFrames, cycleChain, searchNote, threadViews, type ThreadView } from './threads';
+import { allFrames, cycleChain, searchMissed, searchNote, threadViews, type ThreadView } from './threads';
 
 export interface Cell { id: string; name: string; type: string; text: string; ref?: string; status?: PointerStatus | 'uninitialized' | 'unreadable'; changed: boolean; children?: Cell[]; total?: number }
 export interface FrameView { id: string; title: string; cells: Cell[] }
 export interface BlockView { id: string; title: string; size: string; address: string; fresh: boolean; freed: boolean; changed: boolean; cell: Cell }
 export interface FindingView { id: string; severity: 'error' | 'note'; current: boolean; step: number | null; line: number; what: string; cause: string; fix: string }
-export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null; lineText: string; story: Story; ranText: string; thread: number; threads: ThreadView[]; cycle: string[] | null; searchNote: string | null }
+export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null; lineText: string; story: Story; ranText: string; thread: number; threads: ThreadView[]; cycle: string[] | null; searchNote: string | null; searchMissed: boolean }
 
 interface Pointer { from: string; value: Extract<Value, { kind: 'pointer' }> }
 interface Collected { addresses: Map<string, string>; pointers: Pointer[] }
@@ -112,11 +112,11 @@ export function buildViewModel(trace: Trace, findings: Finding[], step: number, 
     thread: current?.thread ?? 0,
     threads: current?.threads ? threadViews(current, new Map(now.every.map(f => [f.id, f]))) : [],
     cycle: current?.threads ? cycleChain(current) : null,
-    searchNote: searchNote(search),
+    searchNote: searchNote(search, trace.end.reason), searchMissed: searchMissed(search, trace.end.reason),
     lineText: (source[(current?.line ?? 0) - 1] ?? '').trim(),
     story: narrate(trace, index),
     ranText: (source[(trace.steps[index - 1]?.line ?? 0) - 1] ?? '').trim(),
-    ending: last ? endText(trace.end.reason, { ...trace.end, threads: trace.steps.at(-1)?.threads, locks: trace.steps.at(-1)?.locks }) : null,
+    ending: last ? endText(trace.end.reason, { ...trace.end, threads: trace.steps.at(-1)?.threads, locks: trace.steps.at(-1)?.locks, self: cycleChain(trace.steps.at(-1))?.length === 5 }) : null,
     // a note describes a moment; showing it earlier would talk about something not yet on screen
     findings: findings.map((f, i) => ({ f, i }))
       .filter(({ f }) => f.severity === 'error' || f.step === null || f.step <= index)

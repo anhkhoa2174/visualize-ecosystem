@@ -73,7 +73,7 @@ describe('threads panel', () => {
     const text = draw(trace([step(0, [thread(0, 'running')])]), 0, found).textContent!;
     expect(text).toContain('Đã thử 50 thứ tự chạy, không thấy deadlock. Điều này không chứng minh chương trình không thể deadlock.');
     expect(text).toContain('2 lần không kết thúc');
-    expect(text).toContain('chưa theo dõi được');
+    expect(text).toContain('chưa theo dõi đầy đủ');
   });
   it('says a found deadlock needed a particular order', () => {
     const text = draw(trace([step(2, stuck, locks(1, 2))], 'deadlock'), 0, { ...found, outcome: 'deadlock', tried: 3, unfinished: 0, unsupported: false }).textContent!;

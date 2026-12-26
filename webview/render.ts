@@ -170,6 +170,7 @@ export function render(root: HTMLElement, vm: ViewModel, animate = false): void 
     bar.append(el('span', 'label', next), el('code', '', vm.lineText));
     root.append(bar);
   }
+  if (vm.searchMissed) root.append(el('p', 'search-note missed', vm.searchNote!));
   if (vm.ending) root.append(el('p', 'ending', vm.ending));
   // only a current error goes above the picture; everything else must not push it down
   const above = vm.findings.filter(f => f.current && f.severity === 'error');
@@ -200,8 +201,8 @@ export function render(root: HTMLElement, vm: ViewModel, animate = false): void 
 
   const others = vm.findings.filter(f => !above.includes(f));
   const findings = el('section', 'findings');
-  if (!vm.findings.length) findings.append(el('p', 'empty', ui.noFinding));
-  if (vm.searchNote) findings.append(el('p', 'search-note', vm.searchNote));
+  if (!vm.findings.length && !vm.searchMissed) findings.append(el('p', 'empty', ui.noFinding));
+  if (vm.searchNote && !vm.searchMissed) findings.append(el('p', 'search-note', vm.searchNote));
   if (others.length) findings.append(el('h3', '', ui.inThisRun), ...others.map(findingNode));
   root.append(findings);
 

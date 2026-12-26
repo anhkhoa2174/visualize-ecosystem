@@ -235,6 +235,24 @@ def each_thread(current):
         selected.switch()
 
 
+def name_locks(current):
+    """Gives new mutexes a name from the variables that lead to them."""
+    found = []
+    for _, live in each_thread(current):
+        for f in live:
+            for sym in variables(f):
+                try:
+                    value, kind = sym.value(f), sym.type.strip_typedefs()
+                    if value.address is not None:
+                        found.append((sym.name, int(value.address), kind, False))
+                    if kind.code == gdb.TYPE_CODE_PTR and HEAP.find(int(value)):
+                        found.append((sym.name, int(value), kind.target().strip_typedefs(), True))
+                except (gdb.error, gdb.MemoryError):
+                    continue
+    for address in LOCKS.unnamed():
+        LOCKS.name(address, found)
+
+
 def snapshot(index, blocked=False):
     frame = user_frame(gdb.newest_frame())
     sal = frame.find_sal()
@@ -256,6 +274,8 @@ def snapshot(index, blocked=False):
         for f in live:
             extents_found += extents(variables(f), f, frame_id(f))
             alive.add(frame_id(f))
+    if LOCKS.unnamed():
+        name_locks(current)
     CTX.stacks = threads.stack_ranges(pointers)
     CTX.live = extents(global_variables(user_frame(gdb.newest_frame()))) + extents_found
     CTX.alive = alive
@@ -307,7 +327,7 @@ def setup():
                     "handle SIGINT nostop noprint pass",
                     "handle " + " ".join(FAULTS) + " stop print nopass",
                     "set exec-wrapper env LD_PRELOAD=" + shlex.quote(CFG["libviz"])
-                    + (" VIZ_SCHEDULE=" + ",".join(map(str, CFG["schedule"])) if CFG["schedule"] else "")):
+                    + (" VIZ_SCHEDULE_FILE=" + shlex.quote(CFG["scheduleFile"]) if CFG.get("scheduleFile") else "")):
         ex(command)
     for depth in range(1, 6):
         ex("skip -gfi /usr/include" + "/*" * depth)
@@ -328,6 +348,9 @@ def advance():
             return False
         if State.signal is not None:
             return False
+        if threads.select_a_live_thread():
+            command = "continue"  # until the next holder of the turn reports in
+            continue
         frame = gdb.selected_frame()
         if frame.name() == "viz_switched":
             threads.follow(SOURCE, State.symtab, user_frame)
