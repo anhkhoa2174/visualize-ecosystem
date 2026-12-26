@@ -1,0 +1,126 @@
+import type { Finding } from '../src/detectors/types';
+import { endText, explain, ui } from '../src/i18n/vi';
+import type { PointerStatus, Step, Trace, Value, Variable } from '../src/trace/types';
+
+export interface Cell { id: string; name: string; type: string; text: string; status?: PointerStatus | 'uninitialized' | 'unreadable'; changed: boolean; children?: Cell[]; total?: number }
+export interface FrameView { id: string; title: string; cells: Cell[] }
+export interface BlockView { id: string; title: string; freed: boolean; changed: boolean; cell: Cell }
+export interface FindingView { id: string; severity: 'error' | 'note'; current: boolean; step: number | null; line: number; what: string; cause: string; fix: string }
+export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null }
+
+interface Pointer { from: string; value: Extract<Value, { kind: 'pointer' }> }
+interface Collected { addresses: Map<string, string>; pointers: Pointer[] }
+
+function valueCell(id: string, name: string, type: string, value: Value | null, state: Variable['state'], found: Collected): Cell {
+  const cell: Cell = { id, name, type, text: '', changed: false };
+  if (state !== 'ok' || !value) {
+    cell.status = state === 'ok' ? 'unreadable' : state;
+    cell.text = state === 'uninitialized' ? ui.uninitialized : ui.unreadable;
+    return cell;
+  }
+  switch (value.kind) {
+    case 'scalar':
+    case 'raw':
+      cell.text = value.text;
+      break;
+    case 'pointer': {
+      cell.status = value.status;
+      const quoted = value.text === undefined ? '' : ` "${value.text}"`;
+      cell.text = value.status === 'null' ? '∅'
+        : value.status === 'freed' ? `● ${ui.freed}`
+        : value.status === 'dead-frame' ? `● ${ui.deadFrame}`
+        : value.status === 'unknown' ? (quoted ? quoted.trim() : `${value.addr} (${ui.unknown})`)
+        : `●${value.offset ? ` +${value.offset} ${ui.bytes}` : ''}${quoted}`;
+      if (value.status !== 'null') found.pointers.push({ from: id, value });
+      break;
+    }
+    case 'struct':
+      cell.children = value.fields.map((f, i) => valueCell(`${id}/${i}`, f.name, f.type, f.value, f.state, found));
+      break;
+    case 'array':
+      cell.children = value.items.map((item, i) => valueCell(`${id}/${i}`, `[${i}]`, '', item, 'ok', found));
+      cell.total = value.total;
+      break;
+  }
+  return cell;
+}
+
+function build(step: Step) {
+  const found: Collected = { addresses: new Map(), pointers: [] };
+  const frames: FrameView[] = step.frames.map(f => ({
+    id: f.id,
+    title: f.func === '(global)' ? ui.global : `${f.func}()`,
+    cells: f.vars.map(v => {
+      const cell = valueCell(`${f.id}/${v.name}`, v.name, v.type, v.value, v.state, found);
+      if (v.addr) found.addresses.set(v.addr, cell.id);
+      return cell;
+    }),
+  }));
+  const blocks: BlockView[] = step.heap.map(b => {
+    const id = `b${b.id}`;
+    const freed = b.state === 'freed';
+    const cell = valueCell(`${id}/v`, '', b.type ?? '', freed || !b.value ? { kind: 'scalar', text: freed ? '??' : `${b.size} ${ui.bytes}` } : b.value, 'ok', found);
+    return { id, freed, changed: false, cell, title: `${b.type ?? `${b.size} ${ui.bytes}`}${freed ? ` · ${ui.freed}` : ''}` };
+  });
+  const arrows = found.pointers.flatMap(p => {
+    const to = p.value.blockId !== undefined ? `b${p.value.blockId}` : found.addresses.get(p.value.addr);
+    return to ? [{ from: p.from, to, status: p.value.status }] : [];
+  });
+  return { frames, blocks, arrows };
+}
+
+const flatten = (cells: Cell[]): Cell[] => cells.flatMap(c => [c, ...flatten(c.children ?? [])]);
+const signature = (c: Cell) => `${c.status}|${c.text}`;
+
+export function buildViewModel(trace: Trace, findings: Finding[], step: number): ViewModel {
+  const total = trace.steps.length;
+  const index = Math.max(0, Math.min(step, total - 1));
+  const current = trace.steps[index];
+  const last = index === total - 1 || !current;
+  const now = current ? build(current) : { frames: [], blocks: [], arrows: [] };
+
+  if (index > 0) {
+    const before = build(trace.steps[index - 1]);
+    const all = (s: ReturnType<typeof build>) => flatten([...s.frames.flatMap(f => f.cells), ...s.blocks.map(b => b.cell)]);
+    const old = new Map(all(before).map(c => [c.id, signature(c)]));
+    for (const cell of all(now)) cell.changed = old.get(cell.id) !== signature(cell);
+    const oldBlocks = new Map(before.blocks.map(b => [b.id, b.freed]));
+    for (const b of now.blocks) b.changed = oldBlocks.get(b.id) !== b.freed;
+  }
+
+  let output = trace.steps.slice(0, index + 1).map(s => s.stdout).join('');
+  if (last) output += trace.end.stdout ?? '';
+
+  return {
+    step: index, total, line: current?.line ?? 0, ...now, output,
+    ending: last ? endText(trace.end.reason, trace.end) : null,
+    findings: findings.map((f, i) => ({
+      id: `f${i}`, severity: f.severity, step: f.step, line: f.line, ...explain(f),
+      current: f.step === null ? f.line === current?.line : f.step === index,
+    })),
+  };
+}
+
+/** Index of the next step that starts `line`, looking after `from`. */
+export function nextStepAtLine(trace: Trace, from: number, line: number): number | null {
+  for (let i = from + 1; i < trace.steps.length; i++) if (trace.steps[i].line === line && trace.steps[i].lineStart) return i;
+  return null;
+}
+
+/** Splits a command-line string: quotes and backslash, no variable expansion. */
+export function splitArgs(text: string): string[] {
+  const out: string[] = [];
+  let word = '', has = false, quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = '';
+      else word += c;
+    } else if (c === '"' || c === "'") { quote = c; has = true; }
+    else if (c === '\\' && i + 1 < text.length) { word += text[++i]; has = true; }
+    else if (/\s/.test(c)) { if (has) out.push(word); word = ''; has = false; }
+    else { word += c; has = true; }
+  }
+  if (has) out.push(word);
+  return out;
+}
