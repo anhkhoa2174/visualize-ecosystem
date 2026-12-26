@@ -93,7 +93,7 @@ export const ui = {
   changedOutput: 'Chạy dưới công cụ: vùng đã free bị ghi đè nên output có thể khác khi chạy bình thường.',
   args: 'Tham số', stdin: 'Dữ liệu vào (stdin)', noSteps: 'Không ghi được bước nào.',
   running: 'Đang biên dịch và chạy…', failed: (message: string) => `Không chạy được: ${message}`,
-  firstRun: 'Extension chạy chương trình của bạn nhiều lần (ghi từng bước, rồi kiểm tra bộ nhớ). Mọi tác dụng phụ như ghi file hay gửi mạng sẽ lặp lại.',
+  firstRun: 'Extension chạy chương trình của bạn nhiều lần (ghi từng bước, rồi kiểm tra bộ nhớ). Chương trình nhiều thread có thể được chạy tới 50 lần để thử các thứ tự chạy. Mọi tác dụng phụ như ghi file hay gửi mạng sẽ lặp lại.',
   continue: 'Tiếp tục', onlyOnce: 'Chạy ít lần hơn (tắt kiểm tra lỗi)', copyCommand: 'Sao chép lệnh',
   missingTools: (list: string) => `Thiếu công cụ: ${list}.`, saveFirst: 'Hãy lưu file trước khi visualize.',
 };

@@ -16,6 +16,14 @@ describe('visualize', () => {
     const r = await go('int main(void){ return x; }\n');
     expect(r.ok).toBe(false);
   });
+  it('pipeline replays the found schedule', async () => {
+    const code = '#include <pthread.h>\npthread_mutex_t m1 = PTHREAD_MUTEX_INITIALIZER, m2 = PTHREAD_MUTEX_INITIALIZER;\n'
+      + 'void *a(void *p){ pthread_mutex_lock(&m1); pthread_mutex_lock(&m2); pthread_mutex_unlock(&m2); pthread_mutex_unlock(&m1); return p; }\n'
+      + 'void *b(void *p){ pthread_mutex_lock(&m2); pthread_mutex_lock(&m1); pthread_mutex_unlock(&m1); pthread_mutex_unlock(&m2); return p; }\n'
+      + 'int main(void){ pthread_t x, y;\n  pthread_create(&x,0,a,0);\n  pthread_create(&y,0,b,0);\n  pthread_join(x,0);\n  pthread_join(y,0);\n  return 0; }\n';
+    const r = await go(code);
+    expect(r.ok && [r.trace.end.reason, r.search?.outcome, r.memoryChecked]).toEqual(['deadlock', 'deadlock', false]);
+  });
   it('records and checks a program', async () => {
     const r = await go(leaky);
     expect(r.ok && r.memoryChecked && r.findings.map(f => f.id)).toEqual(['leak']);

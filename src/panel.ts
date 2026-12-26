@@ -174,12 +174,12 @@ export class VizPanel {
         source: doc.fileName, args: this.input.args, stdin: this.input.stdin,
         maxSteps: config.get('maxSteps', 1000), timeoutMs: config.get('timeoutSeconds', 60) * 1000,
         extraFlags: config.get('extraCompileFlags', []), recordOnly, signal: abort.signal,
-        onTrace: trace => {
+        onTrace: (trace, search) => {
           if (!current()) return;
           shown = true;
           this.lastTrace = trace;
           this.diagnostics.clear();
-          this.post({ type: 'load', trace, source, findings: [], memory: recordOnly ? 'off' : 'checking' });
+          this.post({ type: 'load', trace, source, findings: [], memory: recordOnly ? 'off' : 'checking', search });
           stale();
         },
       }, { extensionDir: this.ctx.extensionPath, cacheDir: this.ctx.globalStorageUri.fsPath });

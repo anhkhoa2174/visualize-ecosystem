@@ -1,6 +1,7 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { languageOf } from './build';
+import { withPreload } from './preload';
 import { run } from './process';
 import { parseTrace } from './trace/parse';
 import type { Trace } from './trace/types';
@@ -21,23 +22,15 @@ export async function record(o: RecordOptions): Promise<Trace> {
   rmSync(stdoutFile, { force: true });
   writeFileSync(stdinFile, o.stdin);
   const source = resolve(o.source);
-  let libviz = o.libviz;
-  let copied: string | undefined;
-  if (/[\s:]/.test(libviz)) {
-    copied = mkdtempSync('/tmp/cppviz-lib-');
-    libviz = join(copied, 'libviz.so');
-    copyFileSync(o.libviz, libviz);
-  }
-  writeFileSync(configFile, JSON.stringify({ source, language: languageOf(source), libviz, args: o.args,
-    stdinFile, stdoutFile, traceFile, maxSteps: o.maxSteps,
-    schedule: o.schedule ?? [], nativeDir: resolve(o.recorderDir, '..', 'native', 'libviz') }));
-
-  const r = await run('gdb', ['-nx', '-q', '-batch', '-x', join(o.recorderDir, 'record.py'), o.binary], {
-    cwd: dirname(source), timeoutMs: o.timeoutMs, signal: o.signal,
-    env: { ...process.env, VIZ_CONFIG: configFile, SHELL: '/bin/sh' },
+  const r = await withPreload(o.libviz, libviz => {
+    writeFileSync(configFile, JSON.stringify({ source, language: languageOf(source), libviz, args: o.args,
+      stdinFile, stdoutFile, traceFile, maxSteps: o.maxSteps,
+      schedule: o.schedule ?? [], nativeDir: resolve(o.recorderDir, '..', 'native', 'libviz') }));
+    return run('gdb', ['-nx', '-q', '-batch', '-x', join(o.recorderDir, 'record.py'), o.binary], {
+      cwd: dirname(source), timeoutMs: o.timeoutMs, signal: o.signal,
+      env: { ...process.env, VIZ_CONFIG: configFile, SHELL: '/bin/sh' },
+    });
   });
-
-  if (copied) rmSync(copied, { recursive: true, force: true });
 
   let text = '';
   try { text = readFileSync(traceFile, 'utf8'); } catch { /* reported below */ }
