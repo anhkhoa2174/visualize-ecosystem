@@ -12,7 +12,8 @@
   "scripts": {
     "build": "node esbuild.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:vscode": "node esbuild.mjs && node test/vscode/run.cjs"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
@@ -24,5 +25,78 @@
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "categories": [
+    "Debuggers",
+    "Education"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cppviz.visualizeFile",
+        "title": "Visualize this file",
+        "category": "Memory",
+        "icon": "$(eye)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "cppviz.visualizeFile",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "cppviz.visualizeFile",
+          "when": "editorLangId == c || editorLangId == cpp"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "C/C++ Memory Visualizer",
+      "properties": {
+        "cppviz.maxSteps": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 1,
+          "description": "Số bước tối đa được ghi."
+        },
+        "cppviz.timeoutSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 1,
+          "description": "Thời hạn mỗi lượt chạy (giây)."
+        },
+        "cppviz.extraCompileFlags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Cờ biên dịch thêm."
+        },
+        "cppviz.recordOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "Chỉ chạy chương trình một lần, bỏ lượt kiểm tra bộ nhớ."
+        },
+        "cppviz.runOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Tự chạy lại khi lưu file (tác dụng phụ của chương trình sẽ lặp lại)."
+        }
+      }
+    }
   }
 }

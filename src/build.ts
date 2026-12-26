@@ -57,7 +57,7 @@ export async function buildLibviz(o: { nativeDir: string; cacheDir: string }): P
   const so = join(o.cacheDir, `libviz-${hash.digest('hex').slice(0, 12)}.so`);
   if (existsSync(so)) return so;
   mkdirSync(o.cacheDir, { recursive: true });
-  const tmp = `${so}.${process.pid}.tmp`;
+  const tmp = `${so}.${process.pid}-${Math.random().toString(36).slice(2)}.tmp`;
   const r = await run('gcc', ['-std=gnu11', '-O2', '-g', '-shared', '-fPIC', '-pthread',
     ...sources.filter(f => f.endsWith('.c')).map(f => join(o.nativeDir, f)), '-o', tmp, '-ldl'], { timeoutMs: 60000 });
   if (r.code !== 0) throw new Error(`Cannot build libviz: ${r.stderr}`);
