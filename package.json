@@ -1,0 +1,28 @@
+{
+  "name": "cpp-memory-visualizer",
+  "displayName": "C/C++ Memory Visualizer",
+  "description": "Xem stack, heap, pointer và lỗi bộ nhớ ngay cạnh code C/C++",
+  "version": "0.1.0",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^22.20.8",
+    "@types/vscode": "1.90",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

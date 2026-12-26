@@ -1,0 +1,20 @@
+export interface Trace { header: Header; steps: Step[]; end: End }
+export interface Header { kind: 'header'; version: 1; source: string; language: 'c' | 'cpp'; args: string[]; maxSteps: number }
+export interface Step {
+  kind: 'step'; index: number; thread: number; line: number; func: string;
+  lineStart: boolean;          // pc ở đầu dòng; dùng để đếm số lần chạy dòng
+  frames: Frame[];             // [0] là frame trong cùng
+  heap: HeapBlock[]; stdout: string;   // stdout: phần mới kể từ bước trước
+}
+export interface Frame { id: string; func: string; line: number; vars: Variable[] }
+export interface Variable { name: string; type: string; addr: string | null; state: 'ok' | 'uninitialized' | 'unreadable'; value: Value | null }
+export type PointerStatus = 'null' | 'valid' | 'freed' | 'dead-frame' | 'unknown';
+export type Value =
+  | { kind: 'scalar'; text: string }
+  | { kind: 'pointer'; addr: string; status: PointerStatus; blockId?: number; offset?: number; text?: string }
+  | { kind: 'struct'; fields: Variable[] }
+  | { kind: 'array'; items: Value[]; total: number }
+  | { kind: 'raw'; text: string };
+export interface HeapBlock { id: number; addr: string; size: number; state: 'live' | 'freed'; allocLine: number; freeLine?: number; type?: string; value: Value | null }
+export type EndReason = 'exit' | 'signal' | 'double-free' | 'step-limit' | 'timeout' | 'stopped';
+export interface End { kind: 'end'; reason: EndReason; exitCode?: number; signal?: string; line?: number }
