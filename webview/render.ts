@@ -1,4 +1,4 @@
-import { ui } from '../src/i18n/vi';
+import { story, ui } from '../src/i18n/vi';
 import type { Cell, ViewModel } from './model';
 
 const COLLAPSED = 20;
@@ -41,7 +41,9 @@ function cellNode(cell: Cell, again: () => void): HTMLElement {
   return node;
 }
 
-function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel) {
+const lastPaths = new Map<string, string>();
+
+function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel, animate: boolean) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   const marker = (id: string) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`;
@@ -49,6 +51,7 @@ function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel) {
   memory.append(svg);
   const origin = memory.getBoundingClientRect();
   const find = (id: string) => [...root.querySelectorAll<HTMLElement>('[data-id]')].find(n => n.dataset.id === id);
+  const seen = new Set<string>();
   for (const arrow of vm.arrows) {
     const from = find(arrow.from), to = find(arrow.to);
     if (!from || !to) continue;
@@ -57,12 +60,45 @@ function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel) {
     const x1 = a.right - origin.left, y1 = a.top + a.height / 2 - origin.top;
     const x2 = (right ? b.left : b.right) - origin.left, y2 = b.top + Math.min(b.height / 2, 14) - origin.top;
     const bend = right ? Math.max((x2 - x1) / 2, 20) : 40;
+    const d = `M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 + (right ? -bend : bend)} ${y2}, ${x2} ${y2}`;
+    const bad = arrow.status === 'freed' || arrow.status === 'dead-frame';
     const path = document.createElementNS(NS, 'path');
     path.setAttribute('class', `arrow ${arrow.status}`);
-    path.setAttribute('d', `M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 + (right ? -bend : bend)} ${y2}, ${x2} ${y2}`);
-    path.setAttribute('marker-end', `url(#${arrow.status === 'freed' || arrow.status === 'dead-frame' ? 'head-bad' : 'head'})`);
+    path.setAttribute('d', d);
+    path.setAttribute('marker-end', `url(#${bad ? 'head-bad' : 'head'})`);
     svg.append(path);
+    if (bad) {
+      const cross = document.createElementNS(NS, 'text');
+      cross.setAttribute('class', 'cross');
+      cross.setAttribute('x', String((x1 + x2) / 2));
+      cross.setAttribute('y', String((y1 + y2) / 2));
+      cross.textContent = '✕';
+      svg.append(cross);
+    }
+    const previous = lastPaths.get(arrow.from);
+    if (animate && previous !== d) {
+      if (previous) path.animate?.([{ d: `path("${previous}")` }, { d: `path("${d}")` }], { duration: 450, easing: 'ease-in-out' });
+      else path.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 450 });
+    }
+    lastPaths.set(arrow.from, d);
+    seen.add(arrow.from);
   }
+  for (const key of [...lastPaths.keys()]) if (!seen.has(key)) lastPaths.delete(key);
+}
+
+function storyNode(vm: ViewModel): HTMLElement {
+  const box = el('div', 'story');
+  if (vm.story.line === null) {
+    box.append(el('p', 'empty', story.nothingYet));
+    return box;
+  }
+  const head = el('div', 'ran');
+  head.append(el('span', 'label', story.ran(vm.story.line)), el('code', '', vm.ranText));
+  const list = el('ul', '');
+  const events = vm.story.events.length ? vm.story.events : [story.nothingVisible];
+  list.append(...events.map(text => prose('li', '', text)));
+  box.append(head, list);
+  return box;
 }
 
 function frameNode(title: string, cells: Cell[], again: () => void): HTMLElement {
@@ -88,11 +124,13 @@ function findingNode(f: ViewModel['findings'][number]): HTMLElement {
   return box;
 }
 
-export function render(root: HTMLElement, vm: ViewModel): void {
+export function render(root: HTMLElement, vm: ViewModel, animate = false): void {
   const again = () => render(root, vm);
   root.replaceChildren();
+  root.classList.toggle('animate', animate);
+  root.append(storyNode(vm));
 
-  if (vm.line) {
+  if (vm.line && !vm.ending) {
     const bar = el('div', 'linebar');
     bar.append(el('span', 'label', ui.nextLine(vm.line)), el('code', '', vm.lineText));
     root.append(bar);
@@ -109,12 +147,12 @@ export function render(root: HTMLElement, vm: ViewModel): void {
   heap.append(el('h3', '', ui.heap));
   if (!vm.blocks.length) heap.append(el('p', 'empty', ui.emptyHeap));
   for (const block of vm.blocks) {
-    const box = el('div', `card block${block.freed ? ' freed' : ''}${block.changed ? ' changed' : ''}`);
+    const box = el('div', `card block${block.freed ? ' freed' : ''}${block.changed ? ' changed' : ''}${block.fresh ? ' fresh' : ''}`);
     box.dataset.id = block.id;
     const head = el('h4', '', block.title);
-    head.append(el('span', 'chip', block.size));
-    if (block.freed) head.append(el('span', 'chip danger', ui.freed));
+    head.append(el('span', 'address', block.address), el('span', 'chip', block.size));
     box.append(head, cellNode(block.cell, again));
+    if (block.freed) box.append(el('div', 'stamp', ui.freedStamp));
     heap.append(box);
   }
   memory.append(stack, heap);
@@ -132,5 +170,5 @@ export function render(root: HTMLElement, vm: ViewModel): void {
     if (vm.blocks.some(b => b.freed)) out.append(el('small', '', ui.changedOutput));
     root.append(out);
   }
-  drawArrows(root, memory, vm);
+  drawArrows(root, memory, vm, animate);
 }

@@ -5,7 +5,7 @@ Xem stack, heap, pointer và lỗi bộ nhớ ngay cạnh code C/C++. Bản 0.1 
 ## Cài đặt
 Cần Linux hoặc WSL (x86-64), GCC từ 12 trở lên, GDB có Python. Trên Debian/Ubuntu: `sudo apt install -y gcc g++ gdb`.
 
-Trong VS Code (với WSL: cửa sổ đang kết nối WSL): **Extensions → ⋯ → Install from VSIX…**, chọn file `.vsix`. Hoặc chạy `code --install-extension cpp-memory-visualizer-0.1.1.vsix`.
+Trong VS Code (với WSL: cửa sổ đang kết nối WSL): **Extensions → ⋯ → Install from VSIX…**, chọn file `.vsix`. Hoặc chạy `code --install-extension cpp-memory-visualizer-0.1.2.vsix`.
 
 ## Cách dùng
 1. Mở một file `.c` hoặc `.cpp`, bấm biểu tượng con mắt trên thanh tiêu đề (hoặc lệnh **Memory: Visualize this file**).

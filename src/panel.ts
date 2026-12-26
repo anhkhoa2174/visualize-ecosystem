@@ -242,6 +242,7 @@ export class VizPanel {
   <button id="rerun" class="secondary" title="${ui.rerun}" aria-label="${ui.rerun}">⟳</button>
   <button id="stop" class="secondary" title="${ui.stop}" aria-label="${ui.stop}">■</button>
 </header>
+<div id="timeline"></div>
 <details class="inputs"><summary>${ui.inputs}</summary>
   <input type="text" id="args" placeholder="${ui.args}" aria-label="${ui.args}">
   <textarea id="stdin" rows="3" placeholder="${ui.stdin}" aria-label="${ui.stdin}"></textarea>

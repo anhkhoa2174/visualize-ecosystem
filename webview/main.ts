@@ -4,6 +4,7 @@ import type { Finding } from '../src/detectors/types';
 import type { Trace } from '../src/trace/types';
 import { buildViewModel, nextStepAtLine, splitArgs } from './model';
 import { render } from './render';
+import { timelineMarks } from './narrate';
 
 declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void };
 const vscode = acquireVsCodeApi();
@@ -25,11 +26,36 @@ function memoryState(state: MemoryState) {
   enable.hidden = state !== 'off';
 }
 
+function drawTimeline() {
+  const line = byId('timeline');
+  line.replaceChildren();
+  if (!trace || trace.steps.length < 2) return;
+  const place = (index: number) => `${(index / (trace!.steps.length - 1)) * 100}%`;
+  const here = document.createElement('i');
+  here.style.left = place(step);
+  line.append(here);
+  const used = new Map<number, number>(); // several marks on one step sit side by side
+  for (const mark of timelineMarks(trace, findings)) {
+    const beside = used.get(mark.step) ?? 0;
+    used.set(mark.step, beside + 1);
+    const button = document.createElement('button');
+    button.className = `mark ${mark.kind}`;
+    button.textContent = mark.kind === 'alloc' ? '+' : mark.kind === 'free' ? '−' : '!';
+    button.title = mark.label;
+    button.setAttribute('aria-label', mark.label);
+    button.style.left = `calc(${place(mark.step)} + ${beside * 19}px)`;
+    button.addEventListener('click', () => show(mark.step));
+    line.append(button);
+  }
+}
+
 function show(next: number) {
   if (!trace) return;
   const vm = buildViewModel(trace, findings, next, source);
+  const moved = vm.step !== step;
   step = vm.step;
-  render(view, vm);
+  render(view, vm, moved);
+  drawTimeline();
   slider.max = String(Math.max(vm.total - 1, 0));
   slider.value = String(step);
   position.textContent = vm.total ? `${step + 1} / ${vm.total}` : ui.noSteps;
@@ -84,6 +110,7 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
       trace = null;
       findings = [];
       view.replaceChildren();
+      byId('timeline').replaceChildren();
       position.textContent = '';
       banner.hidden = true;
       break;

@@ -79,7 +79,7 @@ export const endText = (reason: EndReason, detail: { exitCode?: number; signal?:
 
 export const ui = {
   stack: 'Stack', heap: 'Heap', untyped: 'chưa rõ kiểu', notTyped: 'chưa có con trỏ có kiểu trỏ tới', truncated: 'output bị cắt',
-  nextLine: (n: number) => `Sắp chạy dòng ${n}`, emptyHeap: 'Chưa cấp phát vùng nào', emptyFrame: 'Không có biến',
+  nextLine: (n: number) => `Sắp chạy dòng ${n}`, freedStamp: 'ĐÃ FREE', emptyHeap: 'Chưa cấp phát vùng nào', emptyFrame: 'Không có biến',
   inThisRun: 'Trong lần chạy này', inputs: 'Tham số & dữ liệu vào', first: 'Về đầu', last: 'Tới cuối',
   checking: 'Đang kiểm tra lỗi bộ nhớ…', checkOff: 'Kiểm tra lỗi bộ nhớ đang TẮT, nên use-after-free, tràn mảng và leak sẽ không được phát hiện.',
   checkIncomplete: 'Lượt kiểm tra lỗi bộ nhớ không chạy xong (quá thời hạn hoặc gặp trục trặc).', enableCheck: 'Bật kiểm tra', global: 'Biến toàn cục', freed: 'đã free', uninitialized: 'chưa khởi tạo',
@@ -94,4 +94,28 @@ export const ui = {
   firstRun: 'Extension chạy chương trình của bạn nhiều lần (ghi từng bước, rồi kiểm tra bộ nhớ). Mọi tác dụng phụ như ghi file hay gửi mạng sẽ lặp lại.',
   continue: 'Tiếp tục', onlyOnce: 'Chạy ít lần hơn (tắt kiểm tra lỗi)', copyCommand: 'Sao chép lệnh',
   missingTools: (list: string) => `Thiếu công cụ: ${list}.`, saveFirst: 'Hãy lưu file trước khi visualize.',
+};
+
+/** Sentences about what one executed line did. */
+export const story = {
+  ran: (line: number) => `Dòng ${line} vừa chạy`,
+  nothingYet: 'Chưa chạy dòng nào. Bấm ▶ để chạy từng dòng.',
+  nothingVisible: 'Không có thay đổi nào trong bộ nhớ.',
+  allocated: (size: number, at: string) => `Cấp phát ${size} byte trên heap, ở địa chỉ \`${at}\`.`,
+  freed: (size: number, at: string, holders: string) =>
+    `Giải phóng ${size} byte ở \`${at}\`.${holders ? ` ${holders} vẫn giữ địa chỉ này nhưng không còn được dùng nữa.` : ''}`,
+  received: (name: string, at: string) => `\`${name}\` nhận địa chỉ \`${at}\`, tức là trỏ tới vùng đó.`,
+  copied: (name: string, at: string, from: string) => `\`${name}\` chép địa chỉ \`${at}\` từ \`${from}\`: cả hai cùng trỏ một chỗ.`,
+  nulled: (name: string) => `\`${name}\` được đặt thành NULL: không trỏ đi đâu.`,
+  assigned: (name: string, value: string) => `\`${name}\` được gán \`${value}\`.`,
+  changed: (name: string, from: string, to: string) => `\`${name}\`: \`${from}\` → \`${to}\`.`,
+  updated: (name: string) => `\`${name}\` thay đổi.`,
+  stored: (value: string, at: string) => `Ghi \`${value}\` vào vùng nhớ ở \`${at}\`.`,
+  updatedBlock: (at: string) => `Vùng nhớ ở \`${at}\` thay đổi.`,
+  entered: (func: string, args: string) => `Vào hàm \`${func}\`${args ? ` với ${args}` : ''}.`,
+  left: (func: string) => `Thoát hàm \`${func}\`.`,
+  printed: (text: string) => `In ra màn hình: \`${text}\`.`,
+  markAlloc: (step: number) => `Bước ${step}: cấp phát`,
+  markFree: (step: number) => `Bước ${step}: giải phóng`,
+  markError: (step: number) => `Bước ${step}: lỗi`,
 };

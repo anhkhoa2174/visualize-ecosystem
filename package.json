@@ -2,7 +2,7 @@
   "name": "cpp-memory-visualizer",
   "displayName": "C/C++ Memory Visualizer",
   "description": "Xem stack, heap, pointer và lỗi bộ nhớ ngay cạnh code C/C++",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "local",
   "private": true,
   "engines": {

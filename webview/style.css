@@ -70,3 +70,35 @@ h3 { margin: 12px 0 6px; font-size: .75em; text-transform: uppercase; letter-spa
 .finding .fix { opacity: .8; }
 .empty { opacity: .55; font-size: .9em; margin: 4px 10px; }
 pre { white-space: pre-wrap; background: var(--vscode-textCodeBlock-background); border-radius: 6px; padding: 8px 10px; max-height: 14em; overflow: auto; }
+
+.story { margin: 10px 0; padding: 8px 12px; border-radius: 8px; background: var(--card); border-left: 4px solid var(--changed); }
+.story .ran { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.story .ran .label { font-size: .85em; opacity: .7; }
+.story ul { margin: 6px 0 0; padding-left: 18px; font-size: 1.08em; }
+.story li { margin: 3px 0; }
+.story .empty { margin: 0; }
+.linebar { margin-top: 6px; }
+.address { font-weight: normal; font-size: .85em; opacity: .6; }
+.block { position: relative; }
+.stamp { margin: 2px 10px 0; text-align: center; font-weight: 700; letter-spacing: .15em; color: var(--bad); border: 2px solid var(--bad); border-radius: 4px; transform: rotate(-3deg); }
+.block.freed > .cell { opacity: .45; }
+.cross { fill: var(--bad); font-size: 15px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+
+#timeline { position: relative; height: 22px; margin: 2px 10px 0; }
+#timeline:empty { display: none; }
+#timeline::before { content: ''; position: absolute; left: 0; right: 0; top: 10px; height: 2px; background: var(--line); }
+#timeline i { position: absolute; top: 5px; width: 3px; height: 12px; margin-left: -1px; background: var(--accent); }
+#timeline .mark { position: absolute; top: 2px; width: 18px; height: 18px; margin-left: -9px; padding: 0; border-radius: 50%; font-weight: 700; line-height: 18px; color: #fff; background: var(--accent); }
+#timeline .mark.free { background: var(--vscode-charts-purple, #8e6cc9); }
+#timeline .mark.error { background: var(--bad); z-index: 1; }
+
+.animate .block.fresh { animation: appear .45s ease-out; }
+.animate .block.freed.changed { animation: fade .6s ease-out; }
+.animate .block.freed.changed .stamp { animation: stamp .5s ease-out .25s backwards; }
+.animate .cell.changed > .value { animation: flash .8s ease-out; }
+.animate .story li { animation: appear .3s ease-out; }
+@keyframes appear { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+@keyframes fade { from { filter: brightness(1.8); } }
+@keyframes stamp { from { opacity: 0; transform: rotate(-3deg) scale(1.8); } }
+@keyframes flash { from { background: var(--changed); color: #000; } }
+@media (prefers-reduced-motion: reduce) { .animate * { animation: none !important; } }

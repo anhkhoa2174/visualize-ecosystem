@@ -42,6 +42,13 @@ describe('render', () => {
     expect(root.textContent).not.toContain('`');
     expect([...root.querySelectorAll('article code')].map(c => c.textContent)).toContain('p = NULL');
   });
+  it('shows the address a pointer holds and stamps freed memory', () => {
+    const root = draw([v('p', { kind: 'pointer', addr: '0x5555555592a0', status: 'freed', blockId: 1 })],
+      [{ id: 1, addr: '0x5555555592a0', size: 4, state: 'freed', allocLine: 1, freeLine: 2, value: null }]);
+    expect(root.querySelector('.stack .value')!.textContent).toContain('0x…92a0');
+    expect(root.querySelector('.block h4')!.textContent).toContain('0x…92a0');
+    expect(root.querySelector('.block .stamp')!.textContent).toBe(ui.freedStamp);
+  });
   it('says no error was recognised without claiming the program is correct', () => {
     expect(draw([]).textContent).toContain(ui.noFinding);
   });
