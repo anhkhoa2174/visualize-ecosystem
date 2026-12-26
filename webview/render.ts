@@ -12,6 +12,13 @@ function el(tag: string, className = '', text?: string): HTMLElement {
   return node;
 }
 
+/** Explanations mark names with backticks. */
+function prose(tag: string, className: string, text: string): HTMLElement {
+  const node = el(tag, className);
+  node.append(...text.split('`').map((part, i) => (i % 2 ? el('code', '', part) : document.createTextNode(part))));
+  return node;
+}
+
 function cellNode(cell: Cell, again: () => void): HTMLElement {
   const node = el('div', `cell${cell.changed ? ' changed' : ''}${cell.status ? ` ${cell.status}` : ''}`);
   node.dataset.id = cell.id;
@@ -85,7 +92,7 @@ export function render(root: HTMLElement, vm: ViewModel): void {
   if (!vm.findings.length) findings.append(el('p', 'empty', ui.noFinding));
   for (const f of vm.findings) {
     const box = el('article', `finding ${f.severity}${f.current ? ' current' : ''}`);
-    box.append(el('strong', '', `${f.severity === 'error' ? '⚠' : 'ℹ'} ${f.what}`), el('p', '', f.cause), el('p', 'fix', `${ui.fix}: ${f.fix}`));
+    box.append(prose('strong', '', `${f.severity === 'error' ? '⚠' : 'ℹ'} ${f.what}`), prose('p', '', f.cause), prose('p', 'fix', `${ui.fix}: ${f.fix}`));
     if (f.step === null) box.append(el('small', '', ui.lineOnly));
     else if (!f.current) {
       const jump = el('button', 'jump', ui.jump);

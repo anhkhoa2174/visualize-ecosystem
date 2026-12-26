@@ -35,6 +35,13 @@ describe('render', () => {
     more.click();
     expect(root.querySelectorAll('.cell .cell')).toHaveLength(100);
   });
+  it('shows names in explanations as code, not as backticks', () => {
+    const root = document.createElement('div');
+    const trace: Trace = { header: { kind: 'header', version: 1, source: 'a.c', language: 'c', args: [], maxSteps: 10 }, end: { kind: 'end', reason: 'exit' }, steps: [] };
+    render(root, buildViewModel(trace, [{ id: 'dangling', severity: 'note', line: 1, step: null, blockIds: [], variables: ['p'], params: { name: 'p', freeLine: 1 } }], 0));
+    expect(root.textContent).not.toContain('`');
+    expect([...root.querySelectorAll('article code')].map(c => c.textContent)).toContain('p = NULL');
+  });
   it('says no error was recognised without claiming the program is correct', () => {
     expect(draw([]).textContent).toContain(ui.noFinding);
   });
