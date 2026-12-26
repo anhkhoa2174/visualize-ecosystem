@@ -20,6 +20,7 @@ export type Value =
   | { kind: 'pointer'; addr: string; status: PointerStatus; blockId?: number; base?: string; offset?: number; text?: string }
   | { kind: 'struct'; fields: Variable[] }
   | { kind: 'array'; items: Value[]; total: number }
+  | { kind: 'sync'; sync: 'mutex' | 'cond' | 'thread'; owner: number | null }   // thay cho ruột của mutex, pthread_t…
   | { kind: 'raw'; text: string };
 export interface HeapBlock { id: number; addr: string; size: number; state: 'live' | 'freed'; allocLine: number; freeLine?: number; type?: string; value: Value | null }
 export type EndReason = 'exit' | 'signal' | 'double-free' | 'step-limit' | 'timeout' | 'stopped' | 'deadlock' | 'stuck';

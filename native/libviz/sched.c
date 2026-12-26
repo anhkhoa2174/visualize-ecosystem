@@ -28,6 +28,7 @@ struct viz_lock viz_locks[VIZ_MAX_LOCKS];
 uint32_t viz_thread_count = 1, viz_lock_count, viz_current;
 void *viz_entry;
 uint32_t viz_tids[VIZ_MAX_THREADS];
+uint64_t viz_handles[VIZ_MAX_THREADS];
 uint32_t viz_outcome;
 
 static struct info {
@@ -256,6 +257,7 @@ static void forked(void) { active = 0; unsupported_overflow = 1; atomic_store(&t
 
 __attribute__((constructor)) static void start(void) {
     viz_tids[0] = syscall(SYS_gettid);
+    viz_handles[0] = (uint64_t)pthread_self();
     pthread_atfork(0, 0, forked);
 }
 
@@ -277,6 +279,7 @@ int pthread_create(pthread_t *handle, const pthread_attr_t *attr, void *(*fn)(vo
     int r = real(handle, attr, trampoline, (void *)(uintptr_t)id);
     if (r) { viz_thread_count--; return r; }
     info[id].handle = *handle;
+    viz_handles[id] = (uint64_t)info[id].handle;
     reschedule(0);
     return 0;
 }

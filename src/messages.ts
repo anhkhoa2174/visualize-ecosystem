@@ -2,7 +2,7 @@ import type { SearchResult } from './search';
 import type { Finding } from './detectors/types';
 import type { Trace } from './trace/types';
 
-export type MemoryState = 'checked' | 'checking' | 'off' | 'incomplete';
+export type MemoryState = 'checked' | 'checking' | 'off' | 'incomplete' | 'blocked';
 
 export type ToWebview =
   | { type: 'init'; argsText: string; stdin: string }

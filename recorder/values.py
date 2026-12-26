@@ -23,6 +23,8 @@ class Context:
         self.name = None  # variable being converted
         self.targets = {}  # address of a pointer -> (target, owner of the target or None if dead)
         self.budget = 0
+        self.locks = {}  # mutex address -> owning thread id, or None
+        self.threads = {}  # pthread_t -> thread id
         self.learned = []  # blocks that just got a type
 
 
@@ -155,11 +157,43 @@ def items(total, element, ctx, depth):
     return out
 
 
+SYNC_NAMES = {"pthread_mutex_t": "mutex", "std::mutex": "mutex", "std::recursive_mutex": "mutex",
+              "std::timed_mutex": "mutex", "pthread_cond_t": "cond", "std::condition_variable": "cond",
+              "pthread_t": "thread", "std::thread": "thread"}
+
+
+def sync_kind(kind):
+    """'mutex', 'cond' or 'thread' for a synchronisation type, under any of its typedef names."""
+    while True:
+        name = kind.unqualified().name
+        if name in SYNC_NAMES:
+            return SYNC_NAMES[name]
+        if kind.code != gdb.TYPE_CODE_TYPEDEF:
+            return None
+        kind = kind.target()
+
+
+def sync(value, what, ctx):
+    """What a mutex or a thread handle means, instead of the library's bytes."""
+    if what == "thread":
+        if value.type.strip_typedefs().code == gdb.TYPE_CODE_STRUCT:
+            value = value["_M_id"]["_M_thread"]
+        owner = ctx.threads.get(int(value))
+        return None if owner is None else {"kind": "sync", "sync": what, "owner": owner}
+    address = None if value.address is None else int(value.address)
+    return {"kind": "sync", "sync": what, "owner": ctx.locks.get(address) if what == "mutex" else None}
+
+
 def convert(value, ctx, depth=0):
     kind = value.type.strip_typedefs()
     code = kind.code
     if depth > MAX_DEPTH:
         return {"kind": "raw", "text": "…"}
+    what = sync_kind(value.type)
+    if what:
+        found = sync(value, what, ctx)
+        if found:
+            return found
     if code == gdb.TYPE_CODE_PTR:
         if depth and is_pattern(value):
             return scalar("?")

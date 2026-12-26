@@ -102,3 +102,19 @@ pre { white-space: pre-wrap; background: var(--vscode-textCodeBlock-background);
 @keyframes stamp { from { opacity: 0; transform: rotate(-3deg) scale(1.8); } }
 @keyframes flash { from { background: var(--changed); color: #000; } }
 @media (prefers-reduced-motion: reduce) { .animate * { animation: none !important; } }
+
+.thread-cards { display: flex; flex-wrap: wrap; gap: 8px; }
+.thread-card { display: flex; flex-direction: column; gap: 2px; min-width: 9em; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.thread-card .status { font-size: .85em; opacity: .75; }
+.thread-card .holds, .thread-card .waits { font-family: var(--mono); font-size: .9em; }
+.thread-card.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.thread-card.mutex .waits { color: var(--bad); }
+.thread-card.cycled { border-color: var(--bad); }
+.thread-card.done { opacity: .5; }
+.cycle { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--bad); border-radius: 8px; }
+.cycle h4 { flex-basis: 100%; margin: 0; color: var(--bad); font-size: .9em; }
+.cycle .node { font-family: var(--mono); font-weight: 600; padding: 2px 8px; border: 1px solid var(--bad); border-radius: 6px; }
+.cycle .link { font-size: .85em; opacity: .8; }
+.cycle .link::after { content: ' →'; }
+.stack details > summary { cursor: pointer; margin: 4px 0; font-weight: 600; font-size: .9em; }
+.search-note { opacity: .75; font-size: .9em; margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line); }

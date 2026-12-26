@@ -246,6 +246,8 @@ def snapshot(index, blocked=False):
     CTX.assigned = set(ASSIGNED.findall(State.executed))
     State.executed = source_line(line)
     current = threads.current_id()
+    CTX.locks = {l["address"]: (None if l["owner"] < 0 else l["owner"]) for l in LOCKS.read()}
+    CTX.threads = threads.handles()
 
     # what exists in every thread, before any value is read
     pointers, extents_found, alive = [], [], {"globals"}
@@ -279,7 +281,13 @@ def add_threads(step, current, described, blocked):
     step["locks"] = [{"id": lock_id(l["address"]), "name": LOCKS.name(l["address"]),
                       "owner": None if l["owner"] < 0 else l["owner"]} for l in locks]
     step["threads"] = []
-    for viz_id, (state, target, waits_on) in enumerate(threads.states(threads.thread_count())):
+    states = threads.states(threads.thread_count())
+    owners = {l["address"]: l["owner"] for l in locks}
+    for viz_id, (state, target, waits_on) in enumerate(states):
+        # stopped just before taking something that is free: it is not waiting for anything
+        if (threads.STATES[state] == "mutex" and owners.get(waits_on, -1) < 0) or (
+                threads.STATES[state] == "join" and threads.STATES[states[target][0]] == "done"):
+            state = 1  # ready
         entry = {"id": viz_id, "state": threads.STATES[state], "frames": described.get(viz_id, []),
                  "holds": [lock_id(l["address"]) for l in locks if l["owner"] == viz_id]}
         if entry["state"] == "ready" and viz_id == current:

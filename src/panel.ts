@@ -9,6 +9,7 @@ import { checkToolchain, installCommand } from './toolchain';
 import type { Trace } from './trace/types';
 
 const CONSENT = 'cppviz.consented';
+const blocked = (trace: Trace) => trace.end.reason === 'deadlock' || trace.end.reason === 'stuck';
 const splitKey = (doc: vscode.TextDocument) => `cppviz.input:${doc.uri.toString()}`;
 
 export class VizPanel {
@@ -179,7 +180,7 @@ export class VizPanel {
           shown = true;
           this.lastTrace = trace;
           this.diagnostics.clear();
-          this.post({ type: 'load', trace, source, findings: [], memory: recordOnly ? 'off' : 'checking', search });
+          this.post({ type: 'load', trace, source, findings: [], memory: recordOnly ? 'off' : blocked(trace) ? 'blocked' : 'checking', search });
           stale();
         },
       }, { extensionDir: this.ctx.extensionPath, cacheDir: this.ctx.globalStorageUri.fsPath });
@@ -192,7 +193,7 @@ export class VizPanel {
         this.post({ type: 'progress', text: ui.failed(first ? `${first.line}: ${first.message}` : 'gcc') });
         return;
       }
-      const memory: MemoryState = result.memoryChecked ? 'checked' : recordOnly ? 'off' : 'incomplete';
+      const memory: MemoryState = result.memoryChecked ? 'checked' : recordOnly ? 'off' : blocked(result.trace) ? 'blocked' : 'incomplete';
       if (shown) this.post({ type: 'findings', findings: result.findings, memory });
       stale();
     } catch (error) {

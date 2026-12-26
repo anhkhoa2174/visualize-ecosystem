@@ -123,7 +123,7 @@ export const ui = {
   nextLine: (n: number) => `Sắp chạy dòng ${n}`, freedStamp: 'ĐÃ FREE', emptyHeap: 'Chưa cấp phát vùng nào', emptyFrame: 'Không có biến',
   inThisRun: 'Trong lần chạy này', inputs: 'Tham số & dữ liệu vào', first: 'Về đầu', last: 'Tới cuối',
   checking: 'Đang kiểm tra lỗi bộ nhớ…', checkOff: 'Kiểm tra lỗi bộ nhớ đang TẮT, nên use-after-free, tràn mảng và leak sẽ không được phát hiện.',
-  checkIncomplete: 'Lượt kiểm tra lỗi bộ nhớ không chạy xong (quá thời hạn hoặc gặp trục trặc).', enableCheck: 'Bật kiểm tra', global: 'Biến toàn cục', freed: 'đã free', uninitialized: 'chưa khởi tạo',
+  checkIncomplete: 'Lượt kiểm tra lỗi bộ nhớ không chạy xong (quá thời hạn hoặc gặp trục trặc).', enableCheck: 'Bật kiểm tra', checkBlocked: 'Không kiểm tra lỗi bộ nhớ vì chương trình bị kẹt, chưa chạy hết.', global: 'Biến toàn cục', freed: 'đã free', uninitialized: 'chưa khởi tạo',
   unreadable: 'không đọc được', deadFrame: 'frame đã kết thúc', unknown: 'địa chỉ lạ', bytes: 'byte',
   noFinding: 'Chưa nhận ra lỗi nào trong lần chạy này.',
   lineOnly: 'chỉ biết dòng, không rõ bước', jump: 'Tới bước này', fix: 'Cách sửa', output: 'Output',
@@ -135,6 +135,28 @@ export const ui = {
   firstRun: 'Extension chạy chương trình của bạn nhiều lần (ghi từng bước, rồi kiểm tra bộ nhớ). Chương trình nhiều thread có thể được chạy tới 50 lần để thử các thứ tự chạy. Mọi tác dụng phụ như ghi file hay gửi mạng sẽ lặp lại.',
   continue: 'Tiếp tục', onlyOnce: 'Chạy ít lần hơn (tắt kiểm tra lỗi)', copyCommand: 'Sao chép lệnh',
   missingTools: (list: string) => `Thiếu công cụ: ${list}.`, saveFirst: 'Hãy lưu file trước khi visualize.',
+};
+
+export const threadText = {
+  title: 'Threads', name: (id: number) => `Thread ${id}`,
+  state: { running: 'đang chạy', ready: 'sẵn sàng', mutex: 'đang chờ mutex', cond: 'chờ condition variable', join: 'chờ thread khác', other: 'đang ngủ hoặc nhường lượt', done: 'đã kết thúc' },
+  free: '🔓 chưa khóa', lockedBy: (id: number) => `🔒 Thread ${id} giữ`, cond: 'condition variable',
+  joining: (id: number) => `chờ Thread ${id} kết thúc`, holds: (names: string) => `giữ ${names}`, waits: (name: string) => `chờ ${name}`,
+  cycle: 'Vòng chờ nhau', waitsFor: 'chờ', heldBy: 'giữ bởi', waitsForEnd: 'chờ kết thúc',
+  noneFound: (n: number) => `Đã thử ${n} thứ tự chạy, không thấy deadlock. Điều này không chứng minh chương trình không thể deadlock.`,
+  foundAfter: (n: number) => `Deadlock này chỉ xảy ra với một số thứ tự chạy; hình đang chiếu một thứ tự như vậy (tìm thấy ở lần thử thứ ${n}). Chạy bình thường có thể không gặp.`,
+  unfinished: (n: number) => `${n} lần không kết thúc kịp.`,
+  unsupported: 'Chương trình dùng kiểu đồng bộ mà công cụ chưa theo dõi được (semaphore, rwlock…), nên kết quả có thể thiếu.',
+  nextLine: (id: number, line: number) => `Thread ${id} sắp chạy dòng ${line}`,
+  ran: (id: number, line: number) => `Thread ${id}, dòng ${line} vừa chạy`,
+  turn: (id: number) => `Đến lượt Thread ${id}.`,
+  created: (id: number) => `Tạo Thread ${id}.`,
+  ended: (id: number) => `Thread ${id} kết thúc.`,
+  locked: (id: number, name: string) => `Thread ${id} khóa \`${name}\`.`,
+  unlocked: (id: number, name: string) => `Thread ${id} mở khóa \`${name}\`.`,
+  blockedOn: (id: number, name: string, owner: number | null) => `Thread ${id} phải chờ \`${name}\`${owner === null ? '' : ` (Thread ${owner} đang giữ)`}.`,
+  blockedCond: (id: number) => `Thread ${id} ngủ chờ condition variable.`,
+  blockedJoin: (id: number, target: number) => `Thread ${id} chờ Thread ${target} kết thúc.`,
 };
 
 /** Sentences about what one executed line did. */

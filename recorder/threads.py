@@ -119,3 +119,12 @@ def stack_ranges(stack_pointers):
             low, high = line.split()[0].split("-")
             mappings.append((int(low, 16), int(high, 16)))
     return [(low, high, sp) for sp in stack_pointers for low, high in mappings if low <= sp < high]
+
+
+def handles():
+    """pthread_t value -> libviz thread id."""
+    try:
+        count = thread_count()
+        return {value: i for i, (value,) in enumerate(read("viz_handles", struct.Struct("=Q"), count))}
+    except gdb.error:
+        return {}

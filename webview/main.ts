@@ -2,6 +2,7 @@ import { ui } from '../src/i18n/vi';
 import type { FromWebview, MemoryState, ToWebview } from '../src/messages';
 import type { Finding } from '../src/detectors/types';
 import type { Trace } from '../src/trace/types';
+import type { SearchResult } from '../src/search';
 import { buildViewModel, nextStepAtLine, splitArgs } from './model';
 import { render } from './render';
 import { timelineMarks } from './narrate';
@@ -17,12 +18,13 @@ let trace: Trace | null = null;
 let findings: Finding[] = [];
 let step = 0;
 let source: string[] = [];
+let search: SearchResult | undefined;
 
 const banner = byId('banner'), enable = byId('enable'), note = byId('note');
 function memoryState(state: MemoryState) {
   banner.hidden = state === 'checked';
   banner.className = state;
-  note.textContent = state === 'checking' ? ui.checking : state === 'off' ? ui.checkOff : state === 'incomplete' ? ui.checkIncomplete : '';
+  note.textContent = state === 'checking' ? ui.checking : state === 'off' ? ui.checkOff : state === 'incomplete' ? ui.checkIncomplete : state === 'blocked' ? ui.checkBlocked : '';
   enable.hidden = state !== 'off';
 }
 
@@ -51,7 +53,7 @@ function drawTimeline() {
 
 function show(next: number) {
   if (!trace) return;
-  const vm = buildViewModel(trace, findings, next, source);
+  const vm = buildViewModel(trace, findings, next, source, search);
   const moved = vm.step !== step;
   step = vm.step;
   render(view, vm, moved);
@@ -95,6 +97,7 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
     case 'load':
       trace = m.trace;
       source = m.source;
+      search = m.search;
       findings = m.findings;
       status.textContent = '';
       memoryState(m.memory);

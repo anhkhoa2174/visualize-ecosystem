@@ -164,6 +164,52 @@ int main(void){
     expect(last(trace).locks!.map(l => l.name)).toEqual(['cells[1].lock']);
   });
 
+  it('does not call a thread waiting while the mutex is free', async () => {
+    const { trace } = await recordCode(ABBA, { schedule: [0, 0, 1, 2, 1, 2] });
+    for (const s of trace.steps) for (const t of s.threads ?? []) {
+      if (t.state === 'mutex') expect(s.locks!.find(l => l.id === t.waitsOn)!.owner).not.toBeNull();
+      if (t.state === 'join') expect(th(s, t.joins!).state).not.toBe('done');
+    }
+  });
+
+  it('shows a mutex as its owner and a pthread_t as the thread it names', async () => {
+    const code = `#include <pthread.h>
+struct cell { pthread_mutex_t lock; int n; } c = {PTHREAD_MUTEX_INITIALIZER, 7};
+pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+void *w(void *p){ return p; }
+int main(void){
+  pthread_t t;
+  pthread_create(&t,0,w,0);
+  pthread_mutex_lock(&c.lock);
+  pthread_mutex_unlock(&c.lock); /*U*/
+  pthread_join(t,0);
+  return 0;
+}
+`;
+    const { trace } = await recordCode(code);
+    const s = trace.steps.find(x => x.line === lineOf(code, '/*U*/'))!;
+    const vars = s.frames.flatMap(f => f.vars);
+    const value = (name: string) => vars.find(v => v.name === name)!.value as any;
+    expect(value('c').fields[0].value).toEqual({ kind: 'sync', sync: 'mutex', owner: 0 });
+    expect(value('cv')).toEqual({ kind: 'sync', sync: 'cond', owner: null });
+    expect(value('t')).toEqual({ kind: 'sync', sync: 'thread', owner: 1 });
+  });
+
+  it('shows std::mutex as its owner', async () => {
+    const code = `#include <mutex>
+std::mutex m;
+int main(){
+  m.lock();
+  m.unlock(); /*U*/
+  return 0; /*END*/
+}
+`;
+    const { trace } = await recordCode(code, {}, 'a.cpp');
+    const at = (mark: string) => trace.steps.find(x => x.line === lineOf(code, mark))!.frames.flatMap(f => f.vars).find(v => v.name === 'm')!.value;
+    expect(at('/*U*/')).toEqual({ kind: 'sync', sync: 'mutex', owner: 0 });
+    expect(at('/*END*/')).toEqual({ kind: 'sync', sync: 'mutex', owner: null });
+  });
+
   it('single-threaded traces have no threads field', async () => {
     const { trace } = await recordCode('int main(void){\n  return 0;\n}\n');
     expect(trace.steps.every(s => !('threads' in s) && !('locks' in s))).toBe(true);

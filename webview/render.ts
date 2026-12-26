@@ -1,8 +1,10 @@
-import { story, ui } from '../src/i18n/vi';
+import { story, threadText, ui } from '../src/i18n/vi';
 import type { Cell, ViewModel } from './model';
+import type { ThreadView } from './threads';
 
 const COLLAPSED = 20;
 const expanded = new Set<string>();
+const opened = new Map<number, boolean>(); // thread stacks the user opened or closed
 
 /** Program data only ever goes in through textContent. */
 function el(tag: string, className = '', text?: string): HTMLElement {
@@ -54,7 +56,7 @@ function drawArrows(root: HTMLElement, memory: HTMLElement, vm: ViewModel, anima
   const seen = new Set<string>();
   for (const arrow of vm.arrows) {
     const from = find(arrow.from), to = find(arrow.to);
-    if (!from || !to) continue;
+    if (!from || !to || from.closest('details:not([open])') || to.closest('details:not([open])')) continue;
     const a = (from.querySelector('.value') ?? from).getBoundingClientRect(), b = to.getBoundingClientRect();
     const right = b.left > a.right;
     const x1 = a.right - origin.left, y1 = a.top + a.height / 2 - origin.top;
@@ -93,7 +95,8 @@ function storyNode(vm: ViewModel): HTMLElement {
     return box;
   }
   const head = el('div', 'ran');
-  head.append(el('span', 'label', story.ran(vm.story.line)), el('code', '', vm.ranText));
+  const who = vm.story.thread;
+  head.append(el('span', 'label', who === undefined ? story.ran(vm.story.line) : threadText.ran(who, vm.story.line)), el('code', '', vm.ranText));
   const list = el('ul', '');
   const events = vm.story.events.length ? vm.story.events : [story.nothingVisible];
   list.append(...events.map(text => prose('li', '', text)));
@@ -105,6 +108,37 @@ function frameNode(title: string, cells: Cell[], again: () => void): HTMLElement
   const box = el('div', 'card frame');
   box.append(el('h4', '', title), ...(cells.length ? cells.map(c => cellNode(c, again)) : [el('p', 'empty', ui.emptyFrame)]));
   return box;
+}
+
+function threadsNode(vm: ViewModel): HTMLElement {
+  const box = el('section', 'threads');
+  const cards = el('div', 'thread-cards');
+  cards.append(...vm.threads.map(t => {
+    const card = el('div', `thread-card ${t.state}${t.running ? ' running' : ''}${t.inCycle ? ' cycled' : ''}`);
+    card.append(el('b', '', threadText.name(t.id)));
+    if (t.func) card.append(el('code', 'func', t.func));
+    card.append(el('span', 'status', t.status));
+    if (t.holds.length) card.append(el('span', 'holds', threadText.holds(t.holds.join(', '))));
+    if (t.waits) card.append(el('span', 'waits', threadText.waits(t.waits)));
+    return card;
+  }));
+  box.append(el('h3', '', threadText.title), cards);
+  if (vm.cycle) {
+    const chain = el('div', 'cycle');
+    chain.append(el('h4', '', threadText.cycle), ...vm.cycle.map((part, i) => el('span', i % 2 ? 'link' : 'node', part)));
+    box.append(chain);
+  }
+  return box;
+}
+
+function threadStack(t: ThreadView, again: () => void): HTMLElement {
+  const group = document.createElement('details');
+  group.open = opened.get(t.id) ?? (t.running || t.inCycle);
+  const summary = document.createElement('summary');
+  summary.textContent = `${threadText.name(t.id)} · ${t.status}`;
+  summary.addEventListener('click', e => { e.preventDefault(); opened.set(t.id, !group.open); again(); });
+  group.append(summary, ...t.frames.map(f => frameNode(f.title, f.cells, again)));
+  return group;
 }
 
 function findingNode(f: ViewModel['findings'][number]): HTMLElement {
@@ -132,7 +166,8 @@ export function render(root: HTMLElement, vm: ViewModel, animate = false): void 
 
   if (vm.line && !vm.ending) {
     const bar = el('div', 'linebar');
-    bar.append(el('span', 'label', ui.nextLine(vm.line)), el('code', '', vm.lineText));
+    const next = vm.threads.length ? threadText.nextLine(vm.thread, vm.line) : ui.nextLine(vm.line);
+    bar.append(el('span', 'label', next), el('code', '', vm.lineText));
     root.append(bar);
   }
   if (vm.ending) root.append(el('p', 'ending', vm.ending));
@@ -140,9 +175,14 @@ export function render(root: HTMLElement, vm: ViewModel, animate = false): void 
   const above = vm.findings.filter(f => f.current && f.severity === 'error');
   root.append(...above.map(findingNode));
 
+  if (vm.threads.length) root.append(threadsNode(vm));
+
   const memory = el('div', 'memory');
   const stack = el('section', 'stack');
-  stack.append(el('h3', '', ui.stack), ...vm.frames.map(f => frameNode(f.title, f.cells, again)));
+  const globals = vm.frames.filter(f => f.id === 'globals');
+  stack.append(el('h3', '', ui.stack), ...(vm.threads.length
+    ? [...vm.threads.filter(t => t.frames.length).map(t => threadStack(t, again)), ...globals.map(f => frameNode(f.title, f.cells, again))]
+    : vm.frames.map(f => frameNode(f.title, f.cells, again))));
   const heap = el('section', 'heap');
   heap.append(el('h3', '', ui.heap));
   if (!vm.blocks.length) heap.append(el('p', 'empty', ui.emptyHeap));
@@ -161,6 +201,7 @@ export function render(root: HTMLElement, vm: ViewModel, animate = false): void 
   const others = vm.findings.filter(f => !above.includes(f));
   const findings = el('section', 'findings');
   if (!vm.findings.length) findings.append(el('p', 'empty', ui.noFinding));
+  if (vm.searchNote) findings.append(el('p', 'search-note', vm.searchNote));
   if (others.length) findings.append(el('h3', '', ui.inThisRun), ...others.map(findingNode));
   root.append(findings);
 

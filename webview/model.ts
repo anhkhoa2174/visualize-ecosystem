@@ -1,16 +1,24 @@
 import type { Finding } from '../src/detectors/types';
-import { endText, explain, ui } from '../src/i18n/vi';
+import { endText, explain, threadText, ui } from '../src/i18n/vi';
 import type { PointerStatus, Step, Trace, Value, Variable } from '../src/trace/types';
 import { narrate, shortAddr, type Story } from './narrate';
+import type { SearchResult } from '../src/search';
+import { allFrames, cycleChain, searchNote, threadViews, type ThreadView } from './threads';
 
 export interface Cell { id: string; name: string; type: string; text: string; ref?: string; status?: PointerStatus | 'uninitialized' | 'unreadable'; changed: boolean; children?: Cell[]; total?: number }
 export interface FrameView { id: string; title: string; cells: Cell[] }
 export interface BlockView { id: string; title: string; size: string; address: string; fresh: boolean; freed: boolean; changed: boolean; cell: Cell }
 export interface FindingView { id: string; severity: 'error' | 'note'; current: boolean; step: number | null; line: number; what: string; cause: string; fix: string }
-export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null; lineText: string; story: Story; ranText: string }
+export interface ViewModel { step: number; total: number; line: number; frames: FrameView[]; blocks: BlockView[]; arrows: { from: string; to: string; status: PointerStatus }[]; findings: FindingView[]; output: string; ending: string | null; lineText: string; story: Story; ranText: string; thread: number; threads: ThreadView[]; cycle: string[] | null; searchNote: string | null }
 
 interface Pointer { from: string; value: Extract<Value, { kind: 'pointer' }> }
 interface Collected { addresses: Map<string, string>; pointers: Pointer[] }
+
+export function syncText(value: Extract<Value, { kind: 'sync' }>): string {
+  if (value.sync === 'cond') return threadText.cond;
+  if (value.sync === 'thread') return threadText.name(value.owner!);
+  return value.owner === null ? threadText.free : threadText.lockedBy(value.owner);
+}
 
 function valueCell(id: string, name: string, type: string, value: Value | null, state: Variable['state'], found: Collected): Cell {
   const cell: Cell = { id, name, type, text: '', changed: false };
@@ -37,6 +45,9 @@ function valueCell(id: string, name: string, type: string, value: Value | null, 
       if (value.status !== 'null') found.pointers.push({ from: id, value });
       break;
     }
+    case 'sync':
+      cell.text = syncText(value);
+      break;
     case 'struct':
       cell.children = value.fields.map((f, i) => valueCell(`${id}/${i}`, f.name, f.type, f.value, f.state, found));
       break;
@@ -50,7 +61,7 @@ function valueCell(id: string, name: string, type: string, value: Value | null, 
 
 function build(step: Step) {
   const found: Collected = { addresses: new Map(), pointers: [] };
-  const frames: FrameView[] = step.frames.map(f => ({
+  const every: FrameView[] = allFrames(step).map(f => ({
     id: f.id,
     title: f.func === '(global)' ? ui.global : `${f.func}()`,
     cells: f.vars.map(v => {
@@ -70,22 +81,23 @@ function build(step: Step) {
     const to = p.value.blockId !== undefined ? `b${p.value.blockId}` : found.addresses.get(p.value.base ?? p.value.addr);
     return to ? [{ from: p.from, to, status: p.value.status }] : [];
   });
-  return { frames, blocks, arrows };
+  // the running thread's frames and the globals come first; other threads' frames follow
+  return { frames: every.slice(0, step.frames.length), every, blocks, arrows };
 }
 
 const flatten = (cells: Cell[]): Cell[] => cells.flatMap(c => [c, ...flatten(c.children ?? [])]);
 const signature = (c: Cell) => `${c.status}|${c.text}|${c.ref}`;
 
-export function buildViewModel(trace: Trace, findings: Finding[], step: number, source: string[] = []): ViewModel {
+export function buildViewModel(trace: Trace, findings: Finding[], step: number, source: string[] = [], search?: SearchResult): ViewModel {
   const total = trace.steps.length;
   const index = Math.max(0, Math.min(step, total - 1));
   const current = trace.steps[index];
   const last = index === total - 1 || !current;
-  const now = current ? build(current) : { frames: [], blocks: [], arrows: [] };
+  const now = current ? build(current) : { frames: [], every: [], blocks: [], arrows: [] };
 
   if (index > 0) {
     const before = build(trace.steps[index - 1]);
-    const all = (s: ReturnType<typeof build>) => flatten([...s.frames.flatMap(f => f.cells), ...s.blocks.map(b => b.cell)]);
+    const all = (s: ReturnType<typeof build>) => flatten([...s.every.flatMap(f => f.cells), ...s.blocks.map(b => b.cell)]);
     const old = new Map(all(before).map(c => [c.id, signature(c)]));
     for (const cell of all(now)) cell.changed = old.get(cell.id) !== signature(cell);
     const oldBlocks = new Map(before.blocks.map(b => [b.id, b.freed]));
@@ -96,7 +108,11 @@ export function buildViewModel(trace: Trace, findings: Finding[], step: number, 
   if (last) output += (trace.end.stdout ?? '') + (trace.end.truncated ? `\n… ${ui.truncated}` : '');
 
   return {
-    step: index, total, line: current?.line ?? 0, ...now, output,
+    step: index, total, line: current?.line ?? 0, frames: now.frames, blocks: now.blocks, arrows: now.arrows, output,
+    thread: current?.thread ?? 0,
+    threads: current?.threads ? threadViews(current, new Map(now.every.map(f => [f.id, f]))) : [],
+    cycle: current?.threads ? cycleChain(current) : null,
+    searchNote: searchNote(search),
     lineText: (source[(current?.line ?? 0) - 1] ?? '').trim(),
     story: narrate(trace, index),
     ranText: (source[(trace.steps[index - 1]?.line ?? 0) - 1] ?? '').trim(),
