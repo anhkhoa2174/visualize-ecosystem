@@ -2,9 +2,15 @@
 import json
 import os
 import shlex
-import signal
+import sys
 
 import gdb
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import heap as heap_module  # noqa: E402
+import values  # noqa: E402
 
 CFG = json.load(open(os.environ["VIZ_CONFIG"], encoding="utf-8"))
 SOURCE = os.path.realpath(CFG["source"])
@@ -19,6 +25,8 @@ class State:
     exit_code = None
     signal = None
     stdout_pos = 0
+    line = 0  # line of the previous step: what caused the new heap events
+    declared = set()  # (frame id, name) of locals whose declaration has been passed
 
 
 def on_stop(event):
@@ -59,6 +67,10 @@ def new_output():
     return data.decode("utf-8", "replace")
 
 
+HEAP = heap_module.HeapTable()
+CTX = values.Context(HEAP)
+
+
 def variables(frame):
     out, seen = [], set()
     block = frame.block()
@@ -73,13 +85,39 @@ def variables(frame):
     return out
 
 
-def describe(sym, frame):
+def global_variables(frame):
+    symtab = frame.find_sal().symtab
+    out = []
+    for block in (symtab.global_block(), symtab.static_block()):
+        for sym in block:
+            if sym.is_variable and sym.symtab and os.path.realpath(sym.symtab.fullname()) == SOURCE:
+                out.append(sym)
+    return sorted(out, key=lambda s: s.line)
+
+
+def not_yet_declared(sym, frame_key, line, innermost):
+    """True while execution has not passed the declaration of a local."""
+    if sym.is_argument or not innermost or (frame_key, sym.name) in State.declared:
+        return False
+    if line > sym.line:
+        State.declared.add((frame_key, sym.name))
+        return False
+    return True
+
+
+def describe(sym, frame, pending=False):
+    out = {"name": sym.name, "type": str(sym.type), "addr": None, "state": "ok", "value": None}
     try:
-        value = {"kind": "raw", "text": str(sym.value(frame))[:200]}
-        state = "ok"
-    except gdb.error:
-        value, state = None, "unreadable"
-    return {"name": sym.name, "type": str(sym.type), "addr": None, "state": state, "value": value}
+        value = sym.value(frame)
+        if value.address is not None:
+            out["addr"] = hex(int(value.address))
+        if pending or (not sym.is_argument and sym.addr_class != gdb.SYMBOL_LOC_STATIC and values.is_pattern(value)):
+            out["state"] = "uninitialized"
+        else:
+            out["value"] = values.convert(value, CTX)
+    except (gdb.error, gdb.MemoryError, UnicodeError):
+        out["state"], out["value"] = "unreadable", None
+    return out
 
 
 def frame_id(frame):
@@ -90,20 +128,86 @@ def frame_id(frame):
 
 def stack(frame):
     frames = []
+    innermost = True
     while frame is not None:
         if in_source(frame):
-            frames.append({"id": frame_id(frame), "func": frame.name(), "line": frame.find_sal().line,
-                           "vars": [describe(s, frame) for s in variables(frame)]})
+            key, line = frame_id(frame), frame.find_sal().line
+            frames.append({"id": key, "func": frame.name(), "line": line, "vars": [
+                describe(s, frame, not_yet_declared(s, key, line, innermost)) for s in variables(frame)]})
+            innermost = False
             if frame.name() == "main":
                 break
         frame = frame.older()
     return frames
 
 
+def stack_bounds():
+    with open("/proc/%d/maps" % gdb.selected_inferior().pid) as maps:
+        for line in maps:
+            if line.rstrip().endswith("[stack]"):
+                low, high = line.split()[0].split("-")
+                return int(low, 16), int(high, 16)
+    return 0, 0
+
+
+def heap_blocks():
+    """Block contents. Converting one block can type others, so repeat until nothing new."""
+    done = {}
+    pending = HEAP.visible()
+    while pending:
+        for block in pending:
+            entry = {"id": block.id, "addr": hex(block.addr), "size": block.size, "allocLine": block.alloc_line,
+                     "state": "live" if block.free_line is None else "freed", "value": None}
+            if block.free_line is not None:
+                entry["freeLine"] = block.free_line
+            done[block.id] = entry
+            if block.type is not None:
+                entry["type"] = str(block.type)
+                if block.free_line is None:
+                    try:
+                        entry["value"] = values.block_value(block, CTX)
+                    except (gdb.error, gdb.MemoryError, UnicodeError):
+                        pass
+        pending = [b for b in CTX.learned if b.id in done and "type" not in done[b.id]]
+        CTX.learned = []
+    return [done[i] for i in sorted(done)]
+
+
+def extent(sym, frame=None):
+    value = sym.value(frame) if frame is not None else sym.value()
+    if value.address is None:
+        return None
+    start = int(value.address)
+    return start, start + sym.type.sizeof
+
+
+def extents(symbols, frame=None):
+    out = []
+    for sym in symbols:
+        try:
+            found = extent(sym, frame)
+        except (gdb.error, gdb.MemoryError):
+            continue
+        if found:
+            out.append(found)
+    return out
+
+
 def snapshot(index, frame):
     sal = frame.find_sal()
+    HEAP.update(State.line or sal.line)
+    State.line = sal.line
+    CTX.stack = stack_bounds()
+    CTX.sp = int(gdb.newest_frame().read_register("sp"))
+    CTX.learned = []
+    globals_ = global_variables(frame)
+    CTX.globals = extents(globals_)
+    CTX.innermost = extents(variables(frame), frame)
+    frames = stack(frame)
+    if globals_:
+        frames.append({"id": "globals", "func": "(global)", "line": 0, "vars": [describe(s, frame) for s in globals_]})
     return {"kind": "step", "index": index, "thread": gdb.selected_thread().num - 1, "line": sal.line,
-            "func": frame.name(), "lineStart": sal.pc == frame.pc(), "frames": stack(frame), "heap": [],
+            "func": frame.name(), "lineStart": sal.pc == frame.pc(), "frames": frames, "heap": heap_blocks(),
             "stdout": new_output()}
 
 
