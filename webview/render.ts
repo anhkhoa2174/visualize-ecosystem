@@ -133,7 +133,7 @@ function threadsNode(vm: ViewModel): HTMLElement {
 
 function threadStack(t: ThreadView, again: () => void): HTMLElement {
   const group = document.createElement('details');
-  group.open = opened.get(t.id) ?? (t.running || t.inCycle);
+  group.open = opened.get(t.id) ?? (t.running || t.inCycle || t.state === 'mutex');
   const summary = document.createElement('summary');
   summary.textContent = `${threadText.name(t.id)} · ${t.status}`;
   summary.addEventListener('click', e => { e.preventDefault(); opened.set(t.id, !group.open); again(); });

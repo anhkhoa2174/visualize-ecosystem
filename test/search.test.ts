@@ -5,8 +5,8 @@ import { buildProgram } from '../src/build';
 import { searchSchedules, type SearchResult } from '../src/search';
 import { libviz, writeSource } from './helpers';
 
-async function search(code: string, o: Partial<Parameters<typeof searchSchedules>[0]> = {}): Promise<SearchResult> {
-  const { source, root } = writeSource(code);
+async function search(code: string, o: Partial<Parameters<typeof searchSchedules>[0]> = {}, name = 'a.c'): Promise<SearchResult> {
+  const { source, root } = writeSource(code, name);
   const built = await buildProgram({ source, outDir: join(root, 'out'), extraFlags: [], sanitize: false });
   if (!built.ok) throw new Error(JSON.stringify(built.diagnostics));
   return searchSchedules({ binary: built.binary, libviz: await libviz(), workDir: join(dirname(dirname(source)), 'search'),
@@ -28,6 +28,14 @@ const ORDERED = ring([['m1', 'm2'], ['m1', 'm2']]);
 describe('searching thread schedules', () => {
   it('finds the AB-BA deadlock 20 out of 20 times', async () => {
     for (let i = 0; i < 20; i++) expect((await search(ABBA)).outcome).toBe('deadlock');
+  });
+
+  it('searches programs whose threads are started by std::thread', async () => {
+    const r = await search('#include <mutex>\n#include <thread>\nstd::mutex a, b;\nint main(){\n'
+      + '  std::thread x([] { std::lock_guard<std::mutex> g(a); std::lock_guard<std::mutex> h(b); });\n'
+      + '  std::thread y([] { std::lock_guard<std::mutex> g(b); std::lock_guard<std::mutex> h(a); });\n'
+      + '  x.join(); y.join();\n  return 0;\n}\n', {}, 'a.cpp');
+    expect(r.outcome).toBe('deadlock');
   });
 
   it('finds a three-thread cycle', async () => {

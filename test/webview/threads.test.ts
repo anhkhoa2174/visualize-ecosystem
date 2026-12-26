@@ -54,6 +54,11 @@ describe('threads panel', () => {
     expect(groups[1].querySelector('summary')!.textContent).toBe('Thread 1 · đang chạy');
     expect(root.querySelector('.linebar')).toBeNull();  // the run has ended
   });
+  it('opens the stack of a thread stuck on a mutex', () => {
+    const t = [thread(0, 'mutex', { waitsOn: 'L1' }), thread(1, 'done', { holds: ['L1'] })];
+    const root = draw(trace([step(0, t, locks(1, null))], 'stuck'));
+    expect(root.querySelector<HTMLDetailsElement>('.stack details')!.open).toBe(true);
+  });
   it('names the thread that runs next', () => {
     const two = [thread(0, 'ready'), thread(1, 'running')];
     const root = draw(trace([step(1, two), step(1, two)]), 0);

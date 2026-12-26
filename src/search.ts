@@ -19,7 +19,8 @@ const RUN_TIMEOUT_MS = 2000;
 export async function searchSchedules(o: SearchOptions): Promise<SearchResult> {
   const result: SearchResult = { outcome: 'none', schedule: [], tried: 0, unfinished: 0, unsupported: false };
   const symbols = await run('nm', ['-D', o.binary], { signal: o.signal });
-  if (!/ U pthread_create/.test(symbols.stdout)) return { ...result, outcome: 'single-thread' };
+  // std::thread reaches pthread_create from inside libstdc++
+  if (!/ U (pthread_create|_ZNSt6thread15_M_start_thread)/.test(symbols.stdout)) return { ...result, outcome: 'single-thread' };
 
   mkdirSync(o.workDir, { recursive: true });
   const resultFile = join(o.workDir, 'schedule.json');

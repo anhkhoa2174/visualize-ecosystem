@@ -113,7 +113,8 @@ export const endText = (reason: EndReason,
     case 'step-limit': return 'Đã tới giới hạn số bước hoặc dung lượng. Phần còn lại không được ghi.';
     case 'timeout': return 'Quá thời hạn. Chỉ xem được các bước đã ghi.';
     case 'stopped': return 'Đã dừng. Chỉ xem được các bước đã ghi.';
-    case 'deadlock': return `Deadlock${at}: các thread đang chờ nhau thành vòng.`;
+    case 'deadlock': return detail.threads?.length === 1 ? `Deadlock${at}: thread đang chờ chính mutex nó giữ.`
+      : `Deadlock${at}: các thread đang chờ nhau thành vòng.`;
     case 'stuck': return `Chương trình bị kẹt${at}: không thread nào đi tiếp được.${waitText(detail.threads ?? [], detail.locks ?? [])}`;
   }
 };
